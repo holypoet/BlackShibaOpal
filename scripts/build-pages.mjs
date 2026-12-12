@@ -60,6 +60,11 @@ if (!res.ok) {
 const products = await res.json();
 console.log(`抓到 ${products.length} 件商品`);
 
+// 顯示用整理（不改資料庫）：重量欄的占位文字（「忘」「記」「量」三字）對外一律顯示「克拉待確認」，
+// 商品頁、分類頁、全部商品、課堂看石頁、products-lite.json 都吃這份整理後的資料
+const displayWeight = w => /\u5fd8\u8a18\u91cf/.test(String(w || '')) ? '克拉待確認' : w;
+for (const p of products) p.weight = displayWeight(p.weight);
+
 // ============================================================
 // 0) 商品圖鏡像備份＋本站圖對照表（防 imgbb 等外部圖床慢或失效）
 // ============================================================
@@ -595,7 +600,7 @@ ${vids[0]
     <div class="qr"><img src="${SITE}/qr-line.svg" alt="黑柴珠寶 LINE 官方帳號 QR code"></div>
     <div>
       <h1>課堂看石</h1>
-      <p class="lede">看中哪一顆，記下編號，掃左邊 QR code 加 LINE 跟我說編號就好。</p>
+      <p class="lede">看中哪一顆，記下編號，掃左邊 QR code 加 LINE 跟我說編號就好。<br><span style="font-size:13px;color:var(--muted)">礦區為上游業者標示。</span></p>
     </div>
   </div>
 ${sections || '  <p class="empty">目前沒有在售的商品。</p>'}

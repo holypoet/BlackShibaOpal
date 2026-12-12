@@ -775,7 +775,8 @@ async function getProducts(filter=''){
     const url = `${SB_URL}/rest/v1/products?order=created_at.desc&select=*${filter?'&'+filter:''}`;
     const r = await fetch(url, { headers: sbHeaders });
     if(!r.ok) throw new Error('Network error');
-    return await r.json();
+    // 顯示用整理（不改資料庫）：重量欄的占位文字（「忘」「記」「量」三字）對外一律顯示「克拉待確認」
+    return (await r.json()).map(p=>(/\u5fd8\u8a18\u91cf/.test(String(p.weight||''))?{...p,weight:'克拉待確認'}:p));
   }catch(e){
     console.error('抓取商品失敗:', e);
     return [];
