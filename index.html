@@ -500,14 +500,14 @@ function productUrl(p){
 function openLine(){
   const p=currentProduct; if(!p)return;
   track('contact_line',{item_name:p.name});
-  const msg=encodeURIComponent('您好，我想詢問這個商品：'+p.name+'（NT$'+Number(p.price).toLocaleString()+'） '+productUrl(p));
+  const msg=encodeURIComponent('您好，我想詢問這個商品：'+p.name+'（'+priceLabel(p)+'） '+productUrl(p));
   // oaMessage 格式：ID 要帶 @
   window.open('https://line.me/R/oaMessage/@'+LINE_ID+'/?'+msg,'_blank');
 }
 // ===== 海外聯絡管道：訊息內容自動跟隨介面語言 =====
 function inquiryText(){
   const p=currentProduct; if(!p)return '';
-  const price='NT$'+Number(p.price).toLocaleString();
+  const price=priceLabel(p);
   return currentLang==='en'
     ? 'Hello! I am interested in this item: '+p.name+' ('+price+') '+productUrl(p)
     : '您好，我想詢問這個商品：'+p.name+'（'+price+'） '+productUrl(p);
@@ -748,7 +748,26 @@ const sbHeaders = {
   'Prefer': 'return=representation'
 };
 
+// ===== 圖片改走本站備份（防 imgbb 慢或失效）=====
+// build-pages.mjs 每次建置會把外部商品圖鏡像到 /backup/images/，並輸出 map.json（原網址 → 本站路徑）。
+// 有備份就用本站圖，沒有才退回原網址；map.json 讀不到時整站維持舊行為。
+let IMG_MAP = {};
+const imgMapReady = fetch('/backup/images/map.json', { cache: 'no-cache' })
+  .then(r => r.ok ? r.json() : {})
+  .then(m => { IMG_MAP = (m && typeof m === 'object') ? m : {}; })
+  .catch(() => {});
+function imgUrl(u){ return (u && IMG_MAP[u]) || u; }
+
+// ===== 詢價商品：價格欄填 99999（含）以上視為「歡迎私訊詢價」，前台不顯示數字 =====
+const PRICE_ON_REQUEST_MIN = 99999;
+function isPriceOnRequest(p){ return Number(p && p.price) >= PRICE_ON_REQUEST_MIN; }
+function priceLabel(p, spaced){
+  if(isPriceOnRequest(p)) return currentLang==='en' ? 'Price on request' : '歡迎私訊詢價';
+  return 'NT$' + (spaced ? ' ' : '') + Number(p.price).toLocaleString();
+}
+
 async function getProducts(filter=''){
+  await imgMapReady;
   try{
     const url = `${SB_URL}/rest/v1/products?order=created_at.desc&select=*${filter?'&'+filter:''}`;
     const r = await fetch(url, { headers: sbHeaders });
@@ -870,7 +889,7 @@ function renderCards(list, page){
 
   const fragment = slice.map((p, i)=>{
     const imgHtml = p.image
-      ? `<img data-src="${esc(p.image)}" alt="${esc(seoAlt(p))}" style="opacity:0;transition:opacity .3s"><span class="placeholder">${EMOJI[p.category]||'💎'}</span>`
+      ? `<img data-src="${esc(imgUrl(p.image))}" alt="${esc(seoAlt(p))}" style="opacity:0;transition:opacity .3s"><span class="placeholder">${EMOJI[p.category]||'💎'}</span>`
       : `<span class="placeholder">${EMOJI[p.category]||'💎'}</span>`;
     const statusHtml = p.status==='已售出'
       ? `<span class="card-status sold">${t('status_sold')}</span>`
@@ -886,7 +905,7 @@ function renderCards(list, page){
           <div class="card-category">${esc(p.category||'')}</div>
           <div class="card-name">${esc(p.name)}</div>
           ${(p.weight||p.size)?`<div class="card-spec">${esc([p.weight,p.size?p.size+' mm':''].filter(Boolean).join(' · '))}</div>`:''}
-          <div class="card-price">NT$ ${Number(p.price).toLocaleString()}</div>
+          <div class="card-price">${esc(priceLabel(p, true))}</div>
         </div>
       </div>`;
   }).join('');
@@ -1001,7 +1020,7 @@ function openModal(id){
   if(!p && /^\d+$/.test(String(id))) p=cachedProducts[Number(id)];
   if(!p) return;
   currentProduct=p;
-  track('view_item',{item_id:p.id,item_name:p.name,price:Number(p.price)||0,currency:'TWD'});
+  track('view_item',{item_id:p.id,item_name:p.name,price:isPriceOnRequest(p)?0:(Number(p.price)||0),currency:'TWD'});
   
   const isSold=p.status==='已售出'||p.status==='已預定';
   // 多圖輪播
@@ -1009,7 +1028,7 @@ function openModal(id){
   const vids=Array.isArray(p.videos)?p.videos:[];
   // 合併圖片和影片成一個輪播
   const allSlides=[
-    ...imgs.map(img=>({type:'image',src:img.src||img})),
+    ...imgs.map(img=>({type:'image',src:imgUrl(img.src||img)})),
     ...vids.map(v=>({type:'video',url:v.url||v}))
   ];
   const totalSlides=allSlides.length;
@@ -1019,7 +1038,7 @@ function openModal(id){
     } else {
       // 直連影片檔(.mp4/.webm/.mov,例如放在 GitHub repo videos/ 資料夾):原生 <video> 內嵌播放
       if(/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(s.url)){
-        const poster=(imgs[0]&&imgs[0].src)||p.image||'';
+        const poster=imgUrl((imgs[0]&&imgs[0].src)||p.image||'');
         return `<div class="img-slide video-slide"><span class="slide-label">▶ 影片</span><video src="${esc(s.url)}"${poster?` poster="${esc(poster)}"`:''} controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;background:#000"></video></div>`;
       }
       // 解析影片 embed URL
@@ -1086,14 +1105,18 @@ function openModal(id){
 
   // Tab 2: GAA 描述
   const varietyStr=[p.variety,p.natural_subtype||p.composite_type||p.synthetic_info||p.imitation_info].filter(Boolean).join(' · ');
-  const treatmentStr=[p.treatment,p.treatment_detail].filter(Boolean).join(' · ');
+  // 處理方式：資料沒填就寫「待確認」，不預設成「天然無處理」；資料來源是上游業者時一併標明
+  const treatmentBase=[p.treatment,p.treatment_detail].filter(Boolean).join(' · ');
+  const treatmentStr=treatmentBase
+    ? treatmentBase+((p.gaa_source&&/上游/.test(p.gaa_source))?'（上游業者告知）':'')
+    : '待確認，歡迎私訊詢問';
   const tab2=`<div class="spec-grid">
     ${si(t('spec_variety'),varietyStr,true)}
     ${si(t('spec_absorbency'),p.absorbency)}
     ${si(t('spec_play'),p.play_of_colour)}
     ${si(t('spec_tone'),p.body_tone)}
     ${si(t('spec_diaphaneity'),p.diaphaneity)}
-    ${si(t('spec_treatment'),treatmentStr||'天然無處理 No Treatment',true)}
+    ${si(t('spec_treatment'),treatmentStr,true)}
     ${si(t('spec_source'),p.gaa_source,true)}
   </div>`;
 
@@ -1113,7 +1136,7 @@ function openModal(id){
     <div class="modal-body">
       <div class="modal-category">${esc(p.category||'')}</div>
       <div class="modal-name">${esc(p.name)}</div>
-      <div class="modal-price">NT$ ${Number(p.price).toLocaleString()}</div>
+      <div class="modal-price">${esc(priceLabel(p, true))}</div>
       
       <div class="detail-tabs">
         <button class="detail-tab active" onclick="switchTab(0,this)">${t('tab_spec')}</button>
@@ -1246,7 +1269,7 @@ async function submitOrder(){
         headers:{'Content-Type':'application/json','Accept':'application/json'},
         body:JSON.stringify({
           _subject: `【黑柴珠寶】新訂單 - ${p.name}`,
-          商品: `${p.name} (NT$${Number(p.price).toLocaleString()})`,
+          商品: `${p.name} (${priceLabel(p)})`,
           買家姓名: name,
           聯絡方式: contact,
           Email: email,
@@ -1258,7 +1281,7 @@ async function submitOrder(){
       }).catch(()=>{});
     }
     // P2-1:顯示訂單編號(與後台一致:id 末 6 碼大寫)+ 複製 + LINE 通知賣家
-    track('purchase',{transaction_id:res.order_id||'',value:Number(p.price)||0,currency:'TWD',items:[{item_id:p.id,item_name:p.name}]});
+    track('purchase',{transaction_id:res.order_id||'',value:isPriceOnRequest(p)?0:(Number(p.price)||0),currency:'TWD',items:[{item_id:p.id,item_name:p.name}]});
     const code=(res.order_id||'').toString().slice(-6).toUpperCase();
     lastOrder=code?{code, name:p.name}:null;
     const box=document.getElementById('orderSuccess');
