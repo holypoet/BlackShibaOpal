@@ -9,7 +9,8 @@
 // 執行：node scripts/build-pages.mjs（由 GitHub Actions 自動跑）
 // ============================================================
 
-import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdir, writeFile, rm, access } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 const SB_URL = 'https://obujbaevimyquefwgnxm.supabase.co';
 // 讀商品只需要公開的 publishable key（products 對 anon 開放 SELECT，
@@ -41,6 +42,43 @@ if (!res.ok) {
 const products = await res.json();
 console.log(`抓到 ${products.length} 件商品`);
 
+// ============================================================
+// 0) 商品圖鏡像備份＋本站圖對照表（防 imgbb 等外部圖床慢或失效）
+// ============================================================
+// 只備份 http(s) 外部圖片；檔名＝網址 md5，已存在就跳過（天然去重）。
+// 產出 backup/images/map.json（原網址 → 本站路徑），前台 index.html 與下面的靜態頁都優先用本站圖；
+// 沒備份到的圖（下載失敗）才退回原網址。
+await mkdir('backup/images', { recursive: true });
+const IMG_MAP = {};
+{
+  let backed = 0, skipped = 0, failed = 0;
+  const failedUrls = [];
+  for (const p of products) {
+    const imgs = Array.isArray(p.images) && p.images.length
+      ? p.images.map(i => i && (i.src || i))
+      : (p.image ? [p.image] : []);
+    if (p.image) imgs.push(p.image);
+    for (const u of new Set(imgs)) {
+      if (!u || typeof u !== 'string' || !/^https?:\/\//.test(u)) continue;
+      const ext = (u.match(/\.(jpe?g|png|webp|gif)(\?|$)/i) || [,'jpg'])[1].toLowerCase();
+      const name = createHash('md5').update(u).digest('hex') + '.' + ext;
+      const path = `backup/images/${name}`;
+      try { await access(path); skipped++; IMG_MAP[u] = '/' + path; continue; } catch {}
+      try {
+        const r = await fetch(u);
+        if (!r.ok) { failed++; failedUrls.push(`${p.name} ${r.status} ${u}`); continue; }
+        await writeFile(path, Buffer.from(await r.arrayBuffer()));
+        IMG_MAP[u] = '/' + path;
+        backed++;
+      } catch { failed++; failedUrls.push(`${p.name} fetch-error ${u}`); }
+    }
+  }
+  await writeFile('backup/images/map.json', JSON.stringify(IMG_MAP, null, 1) + '\n');
+  console.log(`圖片備份：新增 ${backed}、已存在 ${skipped}、失敗 ${failed}`);
+  if (failedUrls.length) console.log('  備份失敗（原圖可能已失效，需重傳）：\n  ' + failedUrls.join('\n  '));
+}
+const localImg = u => (u && IMG_MAP[u]) ? SITE + IMG_MAP[u] : u;
+
 // ---- 小工具 ----
 const firstImage = p => {
   const imgs = Array.isArray(p.images) && p.images.length
@@ -48,7 +86,7 @@ const firstImage = p => {
     : (p.image ? [{ src: p.image }] : []);
   // 只取 http(s) 圖片；base64 圖不能當 og:image，改用 logo
   const hit = imgs.map(i => i && i.src).find(u => u && /^https?:\/\//.test(u));
-  return hit || LOGO;
+  return hit ? localImg(hit) : LOGO;
 };
 
 const descOf = p => {
@@ -64,6 +102,22 @@ const isSoldOut = p =>
 
 const ntd = n => 'NT$' + (Number(n) || 0).toLocaleString('zh-TW');
 
+// 詢價商品：價格欄填 99999（含）以上視為「歡迎私訊詢價」，頁面不顯示數字，
+// 結構化資料也不輸出價格（不把佔位數字當成真實售價交給搜尋引擎）
+const PRICE_ON_REQUEST_MIN = 99999;
+const isPriceOnRequest = p => Number(p.price) >= PRICE_ON_REQUEST_MIN;
+const priceText = p => isPriceOnRequest(p) ? '歡迎私訊詢價' : ntd(p.price);
+const offerOf = (p, url) => isPriceOnRequest(p) ? undefined : {
+  '@type': 'Offer',
+  url,
+  priceCurrency: 'TWD',
+  price: String(Number(p.price) || 0),
+  availability: isSoldOut(p)
+    ? 'https://schema.org/SoldOut'
+    : 'https://schema.org/InStock',
+  seller: { '@type': 'Organization', name: '黑柴珠寶 BlackShibaOpal' }
+};
+
 // 規格表：只列出實際有值的欄位，讓靜態頁有足夠的可索引文字
 const SPEC_FIELDS = [
   ['variety',        '品種'],
@@ -78,16 +132,19 @@ const SPEC_FIELDS = [
   ['size',           '尺寸'],
   ['gaa_source',     '鑑定資訊'],
 ];
+// 處理方式若來自上游業者說法，直接在值後面標明，避免讀成店家自行鑑定的保證
+const specValue = (p, k) => (k === 'treatment' && p.gaa_source && /上游/.test(p.gaa_source))
+  ? `${p[k]}（上游業者告知）` : p[k];
 const specRows = p => SPEC_FIELDS
   .filter(([k]) => p[k])
   .map(([k, label]) =>
-    `    <tr><th>${esc(label)}</th><td>${esc(p[k])}</td></tr>`).join('\n');
+    `    <tr><th>${esc(label)}</th><td>${esc(specValue(p, k))}</td></tr>`).join('\n');
 
 // ---- 分類定義（slug 用英文，避免中文檔名在各家主機出問題）----
 const CATEGORIES = [
   { slug: 'loose',    name: '裸石',   en: 'Loose Stones',
     match: c => c === '裸石',
-    intro: '澳洲直採天然蛋白石裸石，每顆皆標示產地、體色與遊彩表現，可自行鑲嵌或收藏。' },
+    intro: '澳洲天然蛋白石裸石，每顆皆標示產地、體色、重量尺寸與處理方式，可自行鑲嵌或收藏。' },
   { slug: 'raw',      name: '原礦',   en: 'Rough / Raw',
     match: c => c === '原礦',
     intro: '未經切磨的天然蛋白石原礦，保留開採時的原始樣貌，適合自行切磨或收藏。' },
@@ -173,7 +230,7 @@ ${extraHead}
 <body>
 <header class="site">
   <div class="brand"><a href="${SITE}/">黑柴珠寶 BLACKSHIBAOPAL</a></div>
-  <div class="tag">澳洲直採 · 原礦 · 裸石 · 成品</div>
+  <div class="tag">澳洲天然蛋白石 · 裸石 · 成品</div>
 </header>
 <nav class="cats">
   <a href="${SITE}/products.html">全部商品</a>
@@ -204,7 +261,7 @@ const cardHtml = p => `  <article class="item">
       <div class="cat">${esc(p.category || '')}</div>
       <div class="name"><a href="${SITE}/p/${encodeURIComponent(p.id)}.html">${esc(p.name)}</a></div>
       ${(p.weight || p.size) ? `<div class="spec">${esc([p.weight, p.size ? p.size + ' mm' : ''].filter(Boolean).join(' · '))}</div>` : ''}
-      <div class="price">${ntd(p.price)}${isSoldOut(p) ? ' <span class="sold">（已售出／已預定）</span>' : ''}</div>
+      <div class="price">${esc(priceText(p))}${isSoldOut(p) ? ' <span class="sold">（已售出／已預定）</span>' : ''}</div>
     </div>
   </article>`;
 
@@ -227,16 +284,7 @@ const listJsonld = (name, desc, url, list) => ({
         description: descOf(p),
         sku: p.id,
         brand: { '@type': 'Brand', name: '黑柴珠寶 BlackShibaOpal' },
-        offers: {
-          '@type': 'Offer',
-          url: `${SITE}/p/${encodeURIComponent(p.id)}.html`,
-          priceCurrency: 'TWD',
-          price: String(Number(p.price) || 0),
-          availability: isSoldOut(p)
-            ? 'https://schema.org/SoldOut'
-            : 'https://schema.org/InStock',
-          seller: { '@type': 'Organization', name: '黑柴珠寶 BlackShibaOpal' }
-        }
+        offers: offerOf(p, `${SITE}/p/${encodeURIComponent(p.id)}.html`)
       }
     }))
   }
@@ -266,16 +314,7 @@ for (const p of products) {
     sku: p.id,
     brand: { '@type': 'Brand', name: '黑柴珠寶 BlackShibaOpal' },
     ...(p.variety ? { category: p.variety } : {}),
-    offers: {
-      '@type': 'Offer',
-      url,
-      priceCurrency: 'TWD',
-      price: String(price),
-      availability: isSoldOut(p)
-        ? 'https://schema.org/SoldOut'
-        : 'https://schema.org/InStock',
-      seller: { '@type': 'Organization', name: '黑柴珠寶 BlackShibaOpal' }
-    }
+    offers: offerOf(p, url)
   };
 
   const body = `<main class="wrap">
@@ -284,7 +323,7 @@ for (const p of products) {
     <div>
       <div class="item"><div class="cat" style="border:0;padding:0;background:0">${esc(p.category || '')}</div></div>
       <h1>${esc(p.name)}</h1>
-      <div class="price-lg">${ntd(price)}${isSoldOut(p) ? '　<span class="sold">已售出／已預定</span>' : ''}</div>
+      <div class="price-lg">${esc(priceText(p))}${isSoldOut(p) ? '　<span class="sold">已售出／已預定</span>' : ''}</div>
       <p>${esc(desc)}</p>
 ${rows ? `      <table class="spec">\n${rows}\n      </table>` : ''}
       <a class="cta" href="${spa}">查看完整商品與遊彩影片 →</a>
@@ -337,7 +376,7 @@ ${list.length
 {
   const url = `${SITE}/products.html`;
   const title = '全部商品｜澳洲天然蛋白石裸石・原礦・成品珠寶｜黑柴珠寶';
-  const intro = '黑柴珠寶目前上架的所有天然蛋白石商品，包含澳洲閃電嶺黑蛋白石、Boulder Opal 礫背蛋白石的裸石、原礦與手工珠寶成品。每件皆標示產地、規格與處理方式。';
+  const intro = '黑柴珠寶目前上架的所有澳洲天然蛋白石，包含裸石與手工成品。每件皆標示產地、體色、重量尺寸與處理方式，看中哪件可報編號私訊詢問。';
   const desc = `${intro}目前共 ${products.length} 件。`;
   const body = `<main class="wrap">
   <h1>全部商品</h1>
@@ -436,32 +475,3 @@ Allow: /
 Sitemap: ${SITE}/sitemap.xml
 `);
 console.log('robots.txt 已更新');
-
-// ============================================================
-// 6) 商品圖鏡像備份（防 imgbb 等外部圖床單點故障）
-// ============================================================
-// 只備份 http(s) 外部圖片；已存在的檔案跳過（以網址雜湊命名，天然去重）
-import { createHash } from 'node:crypto';
-import { access } from 'node:fs/promises';
-
-await mkdir('backup/images', { recursive: true });
-let backed = 0, skipped = 0, failed = 0;
-for (const p of products) {
-  const imgs = Array.isArray(p.images) && p.images.length
-    ? p.images.map(i => i && i.src)
-    : (p.image ? [p.image] : []);
-  for (const u of imgs) {
-    if (!u || !/^https?:\/\//.test(u)) continue;
-    const ext = (u.match(/\.(jpe?g|png|webp|gif)(\?|$)/i) || [,'jpg'])[1].toLowerCase();
-    const name = createHash('md5').update(u).digest('hex') + '.' + ext;
-    const path = `backup/images/${name}`;
-    try { await access(path); skipped++; continue; } catch {}
-    try {
-      const r = await fetch(u);
-      if (!r.ok) { failed++; continue; }
-      await writeFile(path, Buffer.from(await r.arrayBuffer()));
-      backed++;
-    } catch { failed++; }
-  }
-}
-console.log(`圖片備份：新增 ${backed}、已存在 ${skipped}、失敗 ${failed}`);
