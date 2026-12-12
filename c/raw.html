@@ -13,6 +13,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://blackshibaopal.com/logo.jpg">
 
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-P9BPKETKSK"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-P9BPKETKSK');</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"原礦 Rough / Raw","description":"未經切磨的天然蛋白石原礦，保留開採時的原始樣貌，適合自行切磨或收藏。","url":"https://blackshibaopal.com/c/raw.html","isPartOf":{"@type":"WebSite","name":"黑柴珠寶 BlackShibaOpal","url":"https://blackshibaopal.com"},"mainEntity":{"@type":"ItemList","numberOfItems":0,"itemListElement":[]}}</script>
 <style>
 :root{--bg:#08080d;--bg2:#0e0c16;--bg3:#13101e;--text:#e0dbd0;--muted:#8a8496;
@@ -61,6 +63,20 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 .cta{display:inline-block;margin-top:1rem;padding:.85rem 1.75rem;border:1px solid #5a5078;
      color:var(--accent);letter-spacing:2px;font-size:13px}
 .cta:hover{background:var(--bg3);text-decoration:none}
+/* 商品頁：私訊按鈕與影片 */
+.contact{margin-top:1.5rem;display:flex;flex-direction:column;gap:.6rem}
+.btn{display:block;text-align:center;padding:.9rem 1rem;border-radius:6px;font-size:15px;letter-spacing:1px;
+     font-family:inherit;text-decoration:none}
+.btn:hover{text-decoration:none;opacity:.9}
+.btn-line{background:#06c755;color:#fff}
+.btn-ig{border:1px solid #5a5078;color:var(--accent)}
+.contact .hint{font-size:12px;color:var(--muted);margin:.25rem 0 0}
+.videos{margin-top:2.5rem}
+.videos h2{font-size:1.1rem;font-weight:400;letter-spacing:1px;margin:0 0 1rem}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem}
+.vgrid video,.vgrid iframe{width:100%;aspect-ratio:9/16;max-height:520px;background:#000;border:1px solid var(--border);display:block}
+.vgrid iframe.yt{aspect-ratio:16/9}
+.cta-sub{font-size:12px;margin-top:.75rem;display:inline-block}
 @media(max-width:700px){.product{grid-template-columns:1fr;gap:1.5rem}}
 </style>
 </head>
@@ -72,8 +88,6 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 <nav class="cats">
   <a href="https://blackshibaopal.com/products.html">全部商品</a>
   <a href="https://blackshibaopal.com/c/loose.html">裸石</a>
-  <a href="https://blackshibaopal.com/c/raw.html">原礦</a>
-  <a href="https://blackshibaopal.com/c/semi.html">半成品</a>
   <a href="https://blackshibaopal.com/c/finished.html">成品</a>
 </nav>
 <main class="wrap">
