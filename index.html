@@ -368,10 +368,10 @@ footer a:hover{color:var(--text)}
 
 <div class="filter-bar">
   <button class="filter-btn active" onclick="setFilter('all',this)" data-i18n="filter_all">全部商品</button>
-  <button class="filter-btn" onclick="setFilter('原礦',this)" data-i18n="filter_ore">原礦</button>
-  <button class="filter-btn" onclick="setFilter('裸石',this)" data-i18n="filter_loose">裸石</button>
-  <button class="filter-btn" onclick="setFilter('半成品',this)" data-i18n="filter_semi">半成品</button>
-  <button class="filter-btn" onclick="setFilter('成品',this)" data-i18n="filter_finished">成品</button>
+  <button class="filter-btn" data-cat="原礦" onclick="setFilter('原礦',this)" data-i18n="filter_ore">原礦</button>
+  <button class="filter-btn" data-cat="裸石" onclick="setFilter('裸石',this)" data-i18n="filter_loose">裸石</button>
+  <button class="filter-btn" data-cat="半成品" onclick="setFilter('半成品',this)" data-i18n="filter_semi">半成品</button>
+  <button class="filter-btn" data-cat="成品" onclick="setFilter('成品',this)" data-i18n="filter_finished">成品</button>
 </div>
 
 <div class="search-bar">
@@ -435,10 +435,10 @@ footer a:hover{color:var(--text)}
 <footer>
   <p style="margin-bottom:.75rem">
     <a href="products.html" data-i18n="fnav_all">全部商品</a> &nbsp;·&nbsp;
-    <a href="c/loose.html" data-i18n="fnav_loose">裸石</a> &nbsp;·&nbsp;
-    <a href="c/raw.html" data-i18n="fnav_raw">原礦</a> &nbsp;·&nbsp;
-    <a href="c/semi.html" data-i18n="fnav_semi">半成品</a> &nbsp;·&nbsp;
-    <a href="c/finished.html" data-i18n="fnav_finished">成品珠寶</a>
+    <span data-cat="裸石"><a href="c/loose.html" data-i18n="fnav_loose">裸石</a> &nbsp;·&nbsp;</span>
+    <span data-cat="原礦"><a href="c/raw.html" data-i18n="fnav_raw">原礦</a> &nbsp;·&nbsp;</span>
+    <span data-cat="半成品"><a href="c/semi.html" data-i18n="fnav_semi">半成品</a> &nbsp;·&nbsp;</span>
+    <span data-cat="成品"><a href="c/finished.html" data-i18n="fnav_finished">成品珠寶</a></span>
   </p>
   <p style="margin-bottom:.75rem">
     <a href="guide-where-to-buy.html">蛋白石哪裡買</a> &nbsp;·&nbsp;
@@ -948,6 +948,15 @@ function setupInfiniteScroll(){
   infiniteObserver.observe(sentinel);
 }
 
+const NEW_ARRIVALS_COUNT = 6;
+// 沒有任何商品的分類：隱藏篩選按鈕與頁尾連結（有商品後自動出現）
+function applyCategoryVisibility(all){
+  const has = cat => all.some(p => cat==='成品' ? (p.category||'').startsWith('成品') : p.category===cat);
+  document.querySelectorAll('[data-cat]').forEach(el=>{
+    el.style.display = has(el.dataset.cat) ? '' : 'none';
+  });
+}
+
 async function render(){
   document.getElementById('gridTitle').textContent='載入中...';
   document.getElementById('productGrid').innerHTML='';
@@ -958,6 +967,7 @@ async function render(){
 
   // P1-1:改用前端快取,分類篩選在本地進行,不再每次打 API
   let list=(await loadAllProducts()).slice();
+  applyCategoryVisibility(list);
   if(currentFilter!=='all' && currentFilter!=='成品'){
     list=list.filter(p=>p.category===currentFilter);
   }
@@ -975,8 +985,11 @@ async function render(){
     if(currentTag==='instock') list=list.filter(p=>p.stock>0&&p.status!=='已售出'&&p.status!=='已預定');
     else if(currentTag==='hot') list=list.filter(p=>p.status==='熱門');
     else if(currentTag==='new'){
-      const weekAgo=new Date(Date.now()-7*24*60*60*1000).toISOString();
-      list=list.filter(p=>p.created_at>=weekAgo);
+      // 新上架：顯示最新上架、仍可購買的 6 件（原本只看 7 天內，久未上架時會是空的）
+      list=list
+        .filter(p=>Number(p.stock)>0&&p.status!=='已售出'&&p.status!=='已預定')
+        .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))
+        .slice(0,NEW_ARRIVALS_COUNT);
     }
   }
   if(currentSearch){
@@ -993,7 +1006,7 @@ async function render(){
   const sort=document.getElementById('sortSelect')?.value||'newest';
   if(sort==='price-low') list.sort((a,b)=>(a.price||0)-(b.price||0));
   else if(sort==='price-high') list.sort((a,b)=>(b.price||0)-(a.price||0));
-  else list.sort((a,b)=>(a.status==='熱門'?-1:b.status==='熱門'?1:0));
+  else if(currentTag!=='new') list.sort((a,b)=>(a.status==='熱門'?-1:b.status==='熱門'?1:0));
 
   const SOLD_STATUS=['已售出','已預定'];
   list.sort((a,b)=>(SOLD_STATUS.includes(a.status)?1:0)-(SOLD_STATUS.includes(b.status)?1:0));
