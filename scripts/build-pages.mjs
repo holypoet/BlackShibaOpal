@@ -35,6 +35,17 @@ const GA_ID       = 'G-P9BPKETKSK';    // GA4 評估 ID；留空 = 靜態頁不�
 // 購買須知頁上線後，把網址填進來（例：`${SITE}/buy.html`），商品頁才會顯示連結；留空 = 不顯示
 const BUY_INFO_URL = '';
 
+// ---- 打磨課程頁（v1 骨架）----
+// published=false：course.html 照常產生，但標記 noindex、不放進 sitemap 與頁尾連結，避免沒填完的頁面被搜尋到。
+// 【待補】sessions：最近場次（日期、場地、剩餘名額）；feeText：學費（要先確認場地同意公開）。
+// 填好後把 published 改成 true 即可上線。
+const COURSE = {
+  published: false,
+  sessions: [],   // 例：{ date: '2027-01-10（六）', venue: '光冉工坊', seatsLeft: 2 }
+  feeText: '',    // 例：'NT$2,380 起'；留空 = 頁面不顯示學費
+};
+const COURSE_LINE_MSG = '您好，我想問蛋白石打磨課的日期和名額';
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -103,6 +114,18 @@ const descOf = p => {
     .filter(Boolean).join('・');
   return (spec || '澳洲天然蛋白石').slice(0, 150);
 };
+
+// 體色 N 值（'N9 白色' → 9）；礦區（claim 欄，上游業者告知）正規化成三類
+const toneN = p => { const m = String(p.body_tone || '').match(/N\s*([1-9])/i); return m ? Number(m[1]) : null; };
+const mineLabel = p => {
+  const c = String(p.claim || '');
+  if (/lightning|閃電嶺/i.test(c)) return '閃電嶺';
+  if (/andamooka|安達穆卡/i.test(c)) return 'Andamooka';
+  if (/coober|庫伯/i.test(c)) return 'Coober Pedy';
+  return c.trim();
+};
+const caratOf = p => { const m = String(p.weight || '').match(/([0-9]+(?:\.[0-9]+)?)/); return m ? Number(m[1]) : null; };
+const prodNo = p => { const m = String(p.name || '').match(/#\s*([A-Z]?\d+)/); return m ? '#' + m[1] : ''; };
 
 const isSoldOut = p =>
   !(Number(p.stock) > 0) || p.status === '已售出' || p.status === '已預定';
@@ -173,7 +196,7 @@ const contactHtml = (p, url) => {
   const msg = sold
     ? `您好，我看到「${p.name}」已售出，想詢問有沒有類似的蛋白石 ${url}`
     : `您好，我想詢問這個商品：${p.name}（${priceText(p)}） ${url}`;
-  const meta = `data-item-id="${esc(p.id)}" data-item-name="${esc(p.name)}" data-price="${isPriceOnRequest(p) ? 0 : (Number(p.price) || 0)}"`;
+  const meta = `data-inquiry="${sold ? 'similar' : 'product'}" data-item-id="${esc(p.id)}" data-item-name="${esc(p.name)}" data-price="${isPriceOnRequest(p) ? 0 : (Number(p.price) || 0)}"`;
   return `      <div class="contact">
         <a class="btn btn-line" href="https://line.me/R/oaMessage/@${LINE_ID}/?${enc(msg)}" target="_blank" rel="noopener" data-ch="line" ${meta}>${sold ? '用 LINE 詢問類似商品' : '用 LINE 詢問這件'}</a>
         <a class="btn btn-ig" href="https://ig.me/m/${IG_USERNAME}" target="_blank" rel="noopener" data-ch="instagram" ${meta}>用 Instagram 私訊</a>
@@ -204,7 +227,41 @@ ${items.join('\n')}
   </section>`;
 };
 // 私訊按鈕點擊 → GA 事件（與首頁彈窗同名：contact_line / contact_instagram）
-const contactTrackScript = `<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;gtag('event','contact_'+a.dataset.ch,{item_id:a.dataset.itemId,item_name:a.dataset.itemName,price:Number(a.dataset.price)||0,currency:'TWD',source_page:'product_page'});});</script>`;
+// 私訊按鈕點擊 → GA 事件 contact_line／contact_instagram；inquiry_type 分 product／similar／course，source_page 取自 <body data-page>
+const contactTrackScript = `<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;var p={inquiry_type:a.dataset.inquiry||'product',source_page:document.body.dataset.page||'static'};if(a.dataset.itemId){p.item_id=a.dataset.itemId;p.item_name=a.dataset.itemName;p.price=Number(a.dataset.price)||0;p.currency='TWD';}gtag('event','contact_'+a.dataset.ch,p);});</script>`;
+
+// ---- 同類在售：同礦區、體色相近、價格相近的在售商品（最多 3 件）----
+const inStock = products.filter(p => !isSoldOut(p));
+const similarOf = p => {
+  const tp = toneN(p), mp = mineLabel(p), pp = isPriceOnRequest(p) ? null : Number(p.price) || null;
+  const topCat = c => String(c || '').startsWith('成品') ? '成品' : String(c || '');
+  return inStock
+    .filter(q => q.id !== p.id)
+    .map(q => {
+      let score = 0;
+      if (mp && mineLabel(q) === mp) score += 3;
+      const tq = toneN(q);
+      if (tp != null && tq != null) { const d = Math.abs(tp - tq); score += d <= 1 ? 2 : d <= 2 ? 1 : d >= 4 ? -2 : 0; }  // 黑底配白底差太多，扣分
+      const pq = isPriceOnRequest(q) ? null : Number(q.price) || null;
+      let ratio = Infinity;
+      if (pp && pq) { ratio = Math.max(pp, pq) / Math.min(pp, pq); score += ratio <= 1.6 ? 2 : ratio <= 2.5 ? 1 : 0; }
+      if (topCat(q.category) === topCat(p.category)) score += 1;
+      return { q, score, ratio };
+    })
+    .sort((a, b) => b.score - a.score || a.ratio - b.ratio)
+    .slice(0, 3)
+    .map(x => x.q);
+};
+const similarHtml = p => {
+  const list = similarOf(p);
+  if (!list.length) return '';
+  return `  <section class="similar">
+    <h2>${isSoldOut(p) ? '還在售的類似蛋白石' : '同類在售'}</h2>
+    <div class="grid">
+${list.map(cardHtml).join('\n')}
+    </div>
+  </section>`;
+};
 
 // ============================================================
 // 共用版型
@@ -270,10 +327,30 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 .vgrid video,.vgrid iframe{width:100%;aspect-ratio:9/16;max-height:520px;background:#000;border:1px solid var(--border);display:block}
 .vgrid iframe.yt{aspect-ratio:16/9}
 .cta-sub{font-size:12px;margin-top:.75rem;display:inline-block}
+/* 同類在售 */
+.similar{margin-top:2.5rem}
+.similar h2{font-size:1.1rem;font-weight:400;letter-spacing:1px;margin:0 0 1rem}
+footer.site .course-cta a{color:var(--accent)}
+/* 課堂看石頁 */
+.class-head{display:flex;gap:1.5rem;align-items:center;flex-wrap:wrap;margin-bottom:1.5rem}
+.class-head .qr{background:#fff;padding:10px;border-radius:6px;width:150px;height:150px}
+.class-head .qr img{width:100%;height:100%;display:block}
+.class-band{margin:2rem 0 1rem;font-size:1.2rem;font-weight:400;letter-spacing:1px;border-bottom:1px solid var(--border);padding-bottom:.4rem}
+.class-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.25rem}
+.class-card{border:1px solid var(--border);background:var(--card)}
+.class-card img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block}
+.class-card video{width:100%;aspect-ratio:9/16;max-height:420px;background:#000;display:block}
+.class-card .b{padding:1rem}
+.class-card .no{font-size:2rem;letter-spacing:2px;color:var(--accent)}
+.class-card .pr{font-size:1.3rem;margin:.25rem 0}
+.class-card .sp{font-size:13px;color:var(--muted)}
+/* 課程頁 */
+.course p,.course li{line-height:1.9}
+.course h2{font-size:1.15rem;font-weight:400;letter-spacing:1px;margin:2rem 0 .75rem}
 @media(max-width:700px){.product{grid-template-columns:1fr;gap:1.5rem}}
 `;
 
-const shell = ({ title, desc, canonical, ogImage, jsonld, body, extraHead = '' }) => `<!DOCTYPE html>
+const shell = ({ title, desc, canonical, ogImage, jsonld, body, extraHead = '', robots = '', ga = true, page = 'static' }) => `<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -287,13 +364,14 @@ const shell = ({ title, desc, canonical, ogImage, jsonld, body, extraHead = '' }
 <meta property="og:url" content="${canonical}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="${esc(ogImage)}">
+${robots ? `<meta name="robots" content="${robots}">` : ''}
 ${extraHead}
-${GA_ID ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
+${GA_ID && ga ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA_ID}');</script>` : ''}
 <script type="application/ld+json">${JSON.stringify(jsonld)}</script>
 <style>${SHARED_CSS}</style>
 </head>
-<body>
+<body data-page="${page}">
 <header class="site">
   <div class="brand"><a href="${SITE}/">黑柴珠寶 BLACKSHIBAOPAL</a></div>
   <div class="tag">澳洲天然蛋白石 · 裸石 · 成品</div>
@@ -312,8 +390,10 @@ ${body}
     <a href="${SITE}/opal-tool.html">估價工具</a>
     <a href="${SITE}/about.html">關於我們</a>
   </div>
+  <p class="course-cta">想上蛋白石打磨課？<a href="https://line.me/R/oaMessage/@${LINE_ID}/?${encodeURIComponent(COURSE_LINE_MSG)}" target="_blank" rel="noopener" data-ch="line" data-inquiry="course">用 LINE 問日期和名額</a>${COURSE.published ? `　<a href="${SITE}/course.html">課程介紹</a>` : ''}</p>
   <p>黑柴珠寶 BlackShibaOpal｜台灣天然蛋白石專門店</p>
 </footer>
+${contactTrackScript}
 </body>
 </html>
 `;
@@ -397,12 +477,13 @@ ${contactHtml(p, url)}
     </div>
   </article>
 ${videoHtml(p, img)}
-</main>
-${contactTrackScript}`;
+${similarHtml(p)}
+</main>`;
 
   const html = shell({
     title, desc, canonical: url, ogImage: img, jsonld, body,
-    extraHead: '<meta property="og:type" content="product">'
+    extraHead: '<meta property="og:type" content="product">',
+    page: 'product_page'
   }) + (AUTO_REDIRECT
     ? `<script>location.replace(${JSON.stringify(spa)});</script>\n`
     : '');
@@ -431,7 +512,7 @@ ${list.length
 </main>`;
 
   await writeFile(`c/${cat.slug}.html`, shell({
-    title, desc, canonical: url,
+    title, desc, canonical: url, page: 'category',
     ogImage: list.length ? firstImage(list[0]) : LOGO,
     jsonld: listJsonld(`${cat.name} ${cat.en}`, cat.intro, url, list),
     body
@@ -456,12 +537,110 @@ ${products.length
 </main>`;
 
   await writeFile('products.html', shell({
-    title, desc, canonical: url,
+    title, desc, canonical: url, page: 'products_list',
     ogImage: products.length ? firstImage(products[0]) : LOGO,
     jsonld: listJsonld('全部商品', intro, url, products),
     body
   }));
   console.log(`已產生 /products.html（${products.length} 件）`);
+}
+
+// ============================================================
+// 3b) products-lite.json：在售商品精簡資料（估價工具「條件相近的在售石」用）
+// ============================================================
+await writeFile('products-lite.json', JSON.stringify({
+  generated_at: new Date().toISOString(),
+  items: inStock.map(p => ({
+    id: p.id, no: prodNo(p), name: p.name,
+    price: isPriceOnRequest(p) ? null : (Number(p.price) || 0), price_text: priceText(p),
+    url: `${SITE}/p/${encodeURIComponent(p.id)}.html`, img: firstImage(p),
+    carat: caratOf(p), weight: p.weight || '', size: p.size || '',
+    tone: toneN(p), body_tone: p.body_tone || '', mine: mineLabel(p),
+    diaphaneity: p.diaphaneity || '', category: p.category || ''
+  }))
+}) + '\n');
+console.log(`已產生 /products-lite.json（在售 ${inStock.length} 件）`);
+
+// ============================================================
+// 3c) 課堂看石頁 /class.html（上課用平板給學員看；noindex、不進 sitemap、不載 GA）
+// ============================================================
+{
+  const bands = [
+    ['NT$10,000–30,000', p => !isPriceOnRequest(p) && p.price >= 10000 && p.price <= 30000],
+    ['NT$3,000–10,000',  p => !isPriceOnRequest(p) && p.price >= 3000 && p.price < 10000],
+    ['NT$3,000 以下',     p => !isPriceOnRequest(p) && p.price < 3000],
+    ['NT$30,000 以上・詢價', p => isPriceOnRequest(p) || p.price > 30000],
+  ];
+  const card = p => {
+    const vids = (Array.isArray(p.videos) ? p.videos : []).map(v => normVideoUrl(v && typeof v === 'object' ? v.url : v)).filter(u => /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u));
+    const spec = [mineLabel(p) && `礦區 ${mineLabel(p)}`, p.body_tone, p.weight, p.size && `${p.size} mm`].filter(Boolean).join(' · ');
+    // 編號與價格放最上面；有影片就只放影片（封面就是同一張主圖），沒有影片才放照片
+    return `    <article class="class-card">
+      <div class="b">
+        <div class="no">${esc(prodNo(p))}</div>
+        <div class="pr">${esc(priceText(p))}</div>
+        <div class="sp">${esc(spec)}</div>
+      </div>
+${vids[0]
+  ? `      <video src="${esc(vids[0])}" poster="${esc(firstImage(p))}" controls playsinline preload="none"></video>`
+  : `      <img src="${esc(firstImage(p))}" alt="${esc(p.name)}" loading="lazy">`}
+    </article>`;
+  };
+  const sections = bands.map(([label, fn]) => {
+    const list = inStock.map(p => ({ ...p, price: Number(p.price) || 0 })).filter(fn);
+    return list.length ? `  <h2 class="class-band">${esc(label)}（${list.length}）</h2>\n  <div class="class-grid">\n${list.map(card).join('\n')}\n  </div>` : '';
+  }).filter(Boolean).join('\n');
+  const body = `<main class="wrap">
+  <div class="class-head">
+    <div class="qr"><img src="${SITE}/qr-line.svg" alt="黑柴珠寶 LINE 官方帳號 QR code"></div>
+    <div>
+      <h1>課堂看石</h1>
+      <p class="lede">看中哪一顆，記下編號，掃左邊 QR code 加 LINE 跟我說編號就好。</p>
+    </div>
+  </div>
+${sections || '  <p class="empty">目前沒有在售的商品。</p>'}
+</main>`;
+  await writeFile('class.html', shell({
+    title: '課堂看石｜黑柴珠寶', desc: '黑柴珠寶課堂看石清單', canonical: `${SITE}/class.html`,
+    ogImage: LOGO, jsonld: { '@context': 'https://schema.org', '@type': 'WebPage', name: '課堂看石' },
+    body, robots: 'noindex,nofollow', ga: false, page: 'class'
+  }));
+  console.log(`已產生 /class.html（在售 ${inStock.length} 件，noindex）`);
+}
+
+// ============================================================
+// 3d) 打磨課程頁 /course.html（v1 骨架；COURSE.published=false 時 noindex、不進 sitemap）
+// ============================================================
+{
+  const lineHref = `https://line.me/R/oaMessage/@${LINE_ID}/?${encodeURIComponent(COURSE_LINE_MSG)}`;
+  const sessionsHtml = COURSE.sessions.length
+    ? `<ul>\n${COURSE.sessions.map(x => `      <li>${esc(x.date)}　${esc(x.venue)}${x.seatsLeft != null ? `　剩 ${esc(String(x.seatsLeft))} 個名額` : ''}</li>`).join('\n')}\n    </ul>`
+    : `<p>場次確認後公布；想先排隊，直接用 LINE 問日期和名額。</p>`;
+  const body = `<main class="wrap course">
+  <h1>蛋白石打磨課程</h1>
+  <p class="lede">第一次碰蛋白石也可以來，先親手磨一顆回家，再決定要不要收藏。</p>
+  <h2>上課方式</h2>
+  <ul>
+    <li>每月 1–2 堂，小班制，每堂 3–4 人。</li>
+    <li>地點：光冉工坊、大石文創（台北文山，政大附近）。</li>
+  </ul>
+  <h2>最近場次</h2>
+  ${sessionsHtml}
+${COURSE.feeText ? `  <h2>學費</h2>\n  <p>${esc(COURSE.feeText)}</p>\n` : ''}  <h2>怎麼報名</h2>
+  <p>先用 LINE 確認日期和名額，確認後再談付款，不要直接匯款。</p>
+  <div class="contact">
+    <a class="btn btn-line" href="${lineHref}" target="_blank" rel="noopener" data-ch="line" data-inquiry="course">用 LINE 問日期和名額</a>
+  </div>
+  <h2>上完課想挑一顆石頭？</h2>
+  <p><a href="${SITE}/products.html">看目前在售的蛋白石 →</a></p>
+</main>`;
+  await writeFile('course.html', shell({
+    title: '蛋白石打磨課程｜黑柴珠寶', desc: '黑柴珠寶蛋白石打磨課程：每月 1–2 堂小班制，親手磨一顆澳洲蛋白石。',
+    canonical: `${SITE}/course.html`, ogImage: LOGO,
+    jsonld: { '@context': 'https://schema.org', '@type': 'WebPage', name: '蛋白石打磨課程' },
+    body, robots: COURSE.published ? '' : 'noindex,nofollow', page: 'course'
+  }));
+  console.log(`已產生 /course.html（${COURSE.published ? '已上線' : '骨架版，noindex'}）`);
 }
 
 // ============================================================
@@ -488,6 +667,7 @@ const staticUrls = [
   urlBlock(`${SITE}/guide-care.html`, today, 'monthly', '0.9'),
   urlBlock(`${SITE}/opal-tool.html`, today, 'monthly', '0.8'),
   urlBlock(`${SITE}/about.html`, today, 'yearly', '0.7'),
+  ...(COURSE.published ? [urlBlock(`${SITE}/course.html`, today, 'weekly', '0.9')] : []),
 ].join('\n');
 
 const productUrls = products.map(p => urlBlock(

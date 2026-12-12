@@ -593,16 +593,77 @@
         <tr><td>尺寸加成</td><td>${state.carat} 克拉</td><td class="mult">×${r.sizePremium}</td></tr>
       </table>
 
+      <div id="stockMatch"></div>
+
       <div class="panel-nav">
         <button class="btn btn-ghost" id="btnBack">← 上一步</button>
         <button class="btn btn-ghost" id="btnRestart">重新估價一次</button>
       </div>
     `;
+    renderStockMatch(r);
     document.getElementById('btnBack').addEventListener('click', ()=>goTo(4));
     document.getElementById('btnRestart').addEventListener('click', ()=>{
       Object.assign(state, {step:1, origin:null, type:null, tone:5, brightness:null, pattern:null, color:null, carat:null, treatment:null, certified:false});
       goTo(1);
     });
+  }
+
+  // ===== 估完之後：條件相近的在售石＋請店主看 =====
+  // 依估價時選的「種類／體色／透明度／克拉數」配對 products-lite.json 的在售商品；
+  // 不用澳幣估值換算台幣去對價格（估值是澳洲零售參考，不是黑柴報價）。
+  const LINE_OA = '684yeqho';
+  let liteCache = null;
+  async function loadLite(){
+    if (liteCache) return liteCache;
+    try { const r = await fetch('/products-lite.json', {cache:'no-cache'}); liteCache = r.ok ? ((await r.json()).items || []) : []; }
+    catch(e){ liteCache = []; }
+    return liteCache;
+  }
+  function escH(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function gaEvent(name, params){ try{ if(window.gtag) gtag('event', name, params||{}); }catch(e){} }
+  async function renderStockMatch(r){
+    const box = document.getElementById('stockMatch');
+    if (!box) return;
+    const transparent = d => /透明/.test(d||'') && !/不透明/.test(d||'');
+    const rules = {
+      'black-au':  x => x.tone!=null && x.tone<=4,
+      'dark-au':   x => x.tone===5 || x.tone===6,
+      'white-au':  x => x.tone!=null && x.tone>=7 && !transparent(x.diaphaneity),
+      'crystal-au':x => transparent(x.diaphaneity),
+    };
+    const msg = `您好，我用估價工具估了一顆「${r.o.name}」、${state.carat} 克拉，想請你幫我看看（我會附上照片）`;
+    const lineHref = `https://line.me/R/oaMessage/@${LINE_OA}/?${encodeURIComponent(msg)}`;
+    const ask = `<a class="btn" href="${lineHref}" target="_blank" rel="noopener" id="askLine" style="display:inline-block;margin-top:10px;background:#06c755;color:#fff;border-color:#06c755">用 LINE 傳照片，請店主幫你看手上這顆</a>`;
+    let note = '';
+    let list = [];
+    if (r.t.isAssembled) note = '黑柴目前沒有拼合石（二層石／三層石）現貨。';
+    else if (r.t.id === 'rough') note = '原礦目前沒有上架，想找原礦可以用 LINE 問。';
+    else if (!rules[r.o.id]) note = '黑柴目前沒有這個種類的現貨。';
+    else {
+      const items = await loadLite();
+      list = items.filter(rules[r.o.id])
+        .sort((a,b)=>Math.abs((a.carat||0)-state.carat)-Math.abs((b.carat||0)-state.carat))
+        .slice(0,3);
+      if (!list.length) note = '黑柴目前沒有這個條件的現貨。';
+    }
+    const cards = list.map(x=>`
+        <a href="${escH(x.url)}?utm_source=opal_tool&utm_medium=referral&utm_campaign=tool_match" class="match-card" data-id="${escH(x.id)}" style="display:block;background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--radius-sm);overflow:hidden;color:inherit;text-decoration:none">
+          <img src="${escH(x.img)}" alt="${escH(x.name)}" loading="lazy" style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block">
+          <div style="padding:10px 12px;font-size:.85rem;line-height:1.6">
+            <div style="font-weight:700">${escH(x.no || x.name)}　${escH(x.price_text)}</div>
+            <div style="color:var(--muted)">${escH([x.mine, x.body_tone, x.weight].filter(Boolean).join(' · '))}</div>
+          </div>
+        </a>`).join('');
+    box.innerHTML = `
+      <div style="margin-top:28px;padding-top:20px;border-top:1px solid var(--line-soft)">
+        <h3 style="font-family:'Fraunces',serif;font-weight:600;font-size:1.1rem;margin:0 0 6px">條件相近、黑柴目前在售的蛋白石</h3>
+        ${list.length ? `<p style="font-size:.78rem;color:var(--muted-2);margin:0 0 12px">依你選的種類、體色與克拉數挑出；下面是黑柴在台灣的售價，跟上面的澳幣估值是兩回事，不能直接換算。</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px">${cards}</div>` : `<p style="font-size:.85rem;color:var(--muted);margin:0">${escH(note)}</p>`}
+        <div style="text-align:center;margin-top:14px">${ask}</div>
+      </div>`;
+    const a = document.getElementById('askLine');
+    if (a) a.addEventListener('click', ()=>gaEvent('contact_line', {inquiry_type:'appraisal', source_page:'opal_tool'}));
+    box.querySelectorAll('.match-card').forEach(el=>el.addEventListener('click', ()=>gaEvent('select_item', {item_list_name:'opal_tool_match', items:[{item_id:el.dataset.id}]})));
   }
 
   // 初始化執行

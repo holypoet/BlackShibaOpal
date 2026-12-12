@@ -37,7 +37,7 @@ jobs:
         # 產出檢查：缺檔就讓 workflow 紅燈，不要靜靜地漏掉頁面
         run: |
           missing=0
-          for f in products.html c/loose.html c/raw.html c/semi.html c/finished.html sitemap.xml robots.txt; do
+          for f in products.html products-lite.json class.html course.html c/loose.html c/raw.html c/semi.html c/finished.html sitemap.xml robots.txt; do
             if [ -f "$f" ]; then
               echo "✓ $f"
             else
@@ -52,7 +52,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           # ⚠️ 新增頁面時記得同步加進這一行，否則檔案產生了卻不會被推上去
-          git add p/ c/ products.html sitemap.xml robots.txt backup/
+          git add p/ c/ products.html products-lite.json class.html course.html sitemap.xml robots.txt backup/
           if git diff --cached --quiet; then
             echo "沒有變更，跳過 commit"
           else
