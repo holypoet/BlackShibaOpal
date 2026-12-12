@@ -28,6 +28,13 @@ const LOGO = `${SITE}/logo.jpg`;
 //        注意：開啟後 Google 會把 /p/*.html 視為轉址頁，幾乎不會收錄。
 const AUTO_REDIRECT = false;
 
+// ---- 聯絡管道與量測（與 index.html 的設定一致）----
+const LINE_ID     = '684yeqho';        // LINE 官方帳號 ID（不含 @）
+const IG_USERNAME = 'blackshibaopal';  // Instagram 帳號
+const GA_ID       = 'G-P9BPKETKSK';    // GA4 評估 ID；留空 = 靜態頁不載入 GA
+// 購買須知頁上線後，把網址填進來（例：`${SITE}/buy.html`），商品頁才會顯示連結；留空 = 不顯示
+const BUY_INFO_URL = '';
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -156,6 +163,49 @@ const CATEGORIES = [
     intro: '以天然蛋白石手工製作的成品珠寶，包含戒指、項鍊、耳環與手環。' },
 ];
 
+// 沒有任何商品的分類不放進導覽列與 sitemap（分類頁照常產生，舊連結不會 404）
+const NAV_CATEGORIES = CATEGORIES.filter(c => products.some(p => c.match(p.category)));
+
+// ---- 商品頁：私訊按鈕與影片 ----
+const enc = encodeURIComponent;
+const contactHtml = (p, url) => {
+  const sold = isSoldOut(p);
+  const msg = sold
+    ? `您好，我看到「${p.name}」已售出，想詢問有沒有類似的蛋白石 ${url}`
+    : `您好，我想詢問這個商品：${p.name}（${priceText(p)}） ${url}`;
+  const meta = `data-item-id="${esc(p.id)}" data-item-name="${esc(p.name)}" data-price="${isPriceOnRequest(p) ? 0 : (Number(p.price) || 0)}"`;
+  return `      <div class="contact">
+        <a class="btn btn-line" href="https://line.me/R/oaMessage/@${LINE_ID}/?${enc(msg)}" target="_blank" rel="noopener" data-ch="line" ${meta}>${sold ? '用 LINE 詢問類似商品' : '用 LINE 詢問這件'}</a>
+        <a class="btn btn-ig" href="https://ig.me/m/${IG_USERNAME}" target="_blank" rel="noopener" data-ch="instagram" ${meta}>用 Instagram 私訊</a>
+        <p class="hint">LINE 會自動帶入商品名稱與連結；用 Instagram 請貼上商品名稱或這頁網址。${BUY_INFO_URL ? `　<a href="${BUY_INFO_URL}">購買須知</a>` : ''}</p>
+      </div>`;
+};
+// 舊影片網址（holypoet.github.io/BlackShibaOpal/videos/…）改用本站網址，省一次轉址
+const normVideoUrl = u => String(u || '').replace(/^https?:\/\/holypoet\.github\.io\/BlackShibaOpal\//i, `${SITE}/`);
+const videoHtml = (p, poster) => {
+  const vids = (Array.isArray(p.videos) ? p.videos : [])
+    .map(v => normVideoUrl(v && typeof v === 'object' ? v.url : v)).filter(Boolean);
+  if (!vids.length) return '';
+  const items = vids.map(u => {
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u))
+      return `    <video src="${esc(u)}" poster="${esc(poster)}" controls playsinline preload="none"></video>`;
+    const yt = u.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/);
+    if (yt) return `    <iframe class="yt" src="https://www.youtube.com/embed/${yt[1]}?rel=0" loading="lazy" allowfullscreen title="${esc(p.name)} 影片"></iframe>`;
+    const gd = u.match(/drive\.google\.com\/file\/d\/([\w-]+)/);
+    if (gd) return `    <iframe src="https://drive.google.com/file/d/${gd[1]}/preview" loading="lazy" allowfullscreen title="${esc(p.name)} 影片"></iframe>`;
+    return '';
+  }).filter(Boolean);
+  if (!items.length) return '';
+  return `  <section class="videos">
+    <h2>遊彩影片（${items.length}）</h2>
+    <div class="vgrid">
+${items.join('\n')}
+    </div>
+  </section>`;
+};
+// 私訊按鈕點擊 → GA 事件（與首頁彈窗同名：contact_line / contact_instagram）
+const contactTrackScript = `<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;gtag('event','contact_'+a.dataset.ch,{item_id:a.dataset.itemId,item_name:a.dataset.itemName,price:Number(a.dataset.price)||0,currency:'TWD',source_page:'product_page'});});</script>`;
+
 // ============================================================
 // 共用版型
 // ============================================================
@@ -206,6 +256,20 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 .cta{display:inline-block;margin-top:1rem;padding:.85rem 1.75rem;border:1px solid #5a5078;
      color:var(--accent);letter-spacing:2px;font-size:13px}
 .cta:hover{background:var(--bg3);text-decoration:none}
+/* 商品頁：私訊按鈕與影片 */
+.contact{margin-top:1.5rem;display:flex;flex-direction:column;gap:.6rem}
+.btn{display:block;text-align:center;padding:.9rem 1rem;border-radius:6px;font-size:15px;letter-spacing:1px;
+     font-family:inherit;text-decoration:none}
+.btn:hover{text-decoration:none;opacity:.9}
+.btn-line{background:#06c755;color:#fff}
+.btn-ig{border:1px solid #5a5078;color:var(--accent)}
+.contact .hint{font-size:12px;color:var(--muted);margin:.25rem 0 0}
+.videos{margin-top:2.5rem}
+.videos h2{font-size:1.1rem;font-weight:400;letter-spacing:1px;margin:0 0 1rem}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem}
+.vgrid video,.vgrid iframe{width:100%;aspect-ratio:9/16;max-height:520px;background:#000;border:1px solid var(--border);display:block}
+.vgrid iframe.yt{aspect-ratio:16/9}
+.cta-sub{font-size:12px;margin-top:.75rem;display:inline-block}
 @media(max-width:700px){.product{grid-template-columns:1fr;gap:1.5rem}}
 `;
 
@@ -224,6 +288,8 @@ const shell = ({ title, desc, canonical, ogImage, jsonld, body, extraHead = '' }
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="${esc(ogImage)}">
 ${extraHead}
+${GA_ID ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA_ID}');</script>` : ''}
 <script type="application/ld+json">${JSON.stringify(jsonld)}</script>
 <style>${SHARED_CSS}</style>
 </head>
@@ -234,7 +300,7 @@ ${extraHead}
 </header>
 <nav class="cats">
   <a href="${SITE}/products.html">全部商品</a>
-${CATEGORIES.map(c => `  <a href="${SITE}/c/${c.slug}.html">${c.name}</a>`).join('\n')}
+${NAV_CATEGORIES.map(c => `  <a href="${SITE}/c/${c.slug}.html">${c.name}</a>`).join('\n')}
 </nav>
 ${body}
 <footer class="site">
@@ -326,10 +392,13 @@ for (const p of products) {
       <div class="price-lg">${esc(priceText(p))}${isSoldOut(p) ? '　<span class="sold">已售出／已預定</span>' : ''}</div>
       <p>${esc(desc)}</p>
 ${rows ? `      <table class="spec">\n${rows}\n      </table>` : ''}
-      <a class="cta" href="${spa}">查看完整商品與遊彩影片 →</a>
+${contactHtml(p, url)}
+      <a class="cta-sub" href="${spa}">在主站查看全部照片 →</a>
     </div>
   </article>
-</main>`;
+${videoHtml(p, img)}
+</main>
+${contactTrackScript}`;
 
   const html = shell({
     title, desc, canonical: url, ogImage: img, jsonld, body,
@@ -411,7 +480,7 @@ const staticUrls = [
     `\n    <xhtml:link rel="alternate" hreflang="zh-TW" href="${SITE}/"/>` +
     `\n    <xhtml:link rel="alternate" hreflang="en" href="${SITE}/?lang=en"/>`),
   urlBlock(`${SITE}/products.html`, today, 'daily', '0.95'),
-  ...CATEGORIES.map(c => urlBlock(`${SITE}/c/${c.slug}.html`, today, 'daily', '0.9')),
+  ...NAV_CATEGORIES.map(c => urlBlock(`${SITE}/c/${c.slug}.html`, today, 'daily', '0.9')),
   urlBlock(`${SITE}/guide.html`, '2026-06-17', 'monthly', '0.8'),
   urlBlock(`${SITE}/guide-type123.html`, '2026-06-17', 'monthly', '0.8'),
   urlBlock(`${SITE}/guide-where-to-buy.html`, today, 'monthly', '0.9'),
@@ -435,7 +504,7 @@ ${productUrls}
 </urlset>
 `;
 await writeFile('sitemap.xml', sitemap);
-const totalUrls = 10 + CATEGORIES.length + products.length;
+const totalUrls = (sitemap.match(/<loc>/g) || []).length;
 console.log(`sitemap.xml 已更新（${totalUrls} 個網址）`);
 
 // ============================================================
