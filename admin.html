@@ -476,16 +476,13 @@ select option{background:var(--bg2)}
         </div>
 
         <div id="tab-images">
-          <div style="font-size:12px;color:var(--muted);margin-bottom:.75rem">選圖後自動壓縮並上傳 imgbb、網址自動填入（首次使用需輸入一次 API Key）。第一張為主圖，點圖片可設為主圖或刪除。</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:.75rem">選圖後自動壓縮並上傳到網站圖庫（Supabase Storage），網址自動填入，不需要任何金鑰。第一張為主圖，點圖片可設為主圖或刪除。</div>
           <div class="img-grid" id="imgGrid">
             <label class="img-upload-btn">
               <input type="file" accept="image/*" multiple onchange="handleImgFiles(this)">
               <span>＋</span>
               <div style="font-size:10px">新增圖片</div>
             </label>
-          </div>
-          <div style="font-size:12px;color:var(--muted);margin-top:.5rem">
-            💡 圖片建議上傳到 <a href="https://imgbb.com" target="_blank" style="color:var(--accent)">imgbb.com</a> 後貼網址，避免換裝置圖片消失
           </div>
           <div style="margin-top:.75rem">
             <label style="font-size:12px;color:var(--muted)">或貼上圖片網址（可多個，每行一個）</label>
@@ -772,15 +769,47 @@ function switchMediaTab(tab,btn){
 }
 
 /* ---- IMAGES ---- */
-// ===== 圖片直傳 imgbb(自動壓縮,網址自動填入)=====
-// 第一次使用會要求輸入 imgbb API Key(到 api.imgbb.com 免費申請),存在瀏覽器本機,不會進入程式碼
-function getImgbbKey(){
-  let k=localStorage.getItem('imgbb_key')||'';
-  if(!k){
-    k=(prompt('請貼上 imgbb API Key(到 api.imgbb.com 免費申請)\n留空取消 = 改用舊的 base64 方式存圖')||'').trim();
-    if(k)localStorage.setItem('imgbb_key',k);
+// ===== 圖片上傳：Supabase Storage（主要）＋ imgbb（備援）=====
+// 1) 登入後直接上傳到 Supabase Storage 的 product-images 圖庫，不需要任何金鑰；
+//    權限由資料庫設定，只有店主帳號能上傳。
+// 2) Storage 失敗時，若這台瀏覽器之前存過 imgbb API Key，才改傳 imgbb 當備援（不再跳出輸入框）。
+// 3) 兩者都失敗就明確報錯，不再偷偷改存 base64（會讓資料庫變肥、前台變慢）。
+const IMG_BUCKET='product-images';
+function getImgbbKey(){ return localStorage.getItem('imgbb_key')||''; }
+function dataUrlToBlob(dataUrl){
+  const bin=atob(dataUrl.split(',')[1]);
+  const u8=new Uint8Array(bin.length);
+  for(let j=0;j<bin.length;j++)u8[j]=bin.charCodeAt(j);
+  return new Blob([u8],{type:'image/jpeg'});
+}
+async function uploadToStorage(dataUrl){
+  if(!sbHeaders['Authorization']){const e=new Error('not_logged_in');e.status=401;throw e;}
+  const d=new Date();
+  const folder=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}`;
+  const path=`${folder}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}.jpg`;
+  const r=await fetch(`${SB_URL}/storage/v1/object/${IMG_BUCKET}/${path}`,{
+    method:'POST',
+    headers:{'apikey':SB_KEY,'Authorization':sbHeaders['Authorization'],'Content-Type':'image/jpeg','x-upsert':'false','cache-control':'max-age=31536000'},
+    body:dataUrlToBlob(dataUrl)
+  });
+  if(!r.ok){
+    let msg='';try{const j=await r.json();msg=j.message||j.error||'';}catch(_){}
+    const e=new Error(`storage ${r.status} ${msg}`);e.status=r.status;throw e;
   }
-  return k;
+  return `${SB_URL}/storage/v1/object/public/${IMG_BUCKET}/${path}`;
+}
+async function uploadToImgbb(dataUrl,key){
+  const fd=new FormData();
+  fd.append('image',dataUrl.split(',')[1]);
+  const r=await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(key)}`,{method:'POST',body:fd});
+  const res=await r.json();
+  if(res&&res.success&&res.data&&res.data.url)return res.data.url;
+  throw new Error('imgbb failed');
+}
+// 讓「圖片網址」欄和縮圖列保持一致（之前上傳的圖沒寫進網址欄，之後在網址欄打字會把它洗掉）
+function syncUrlTextarea(){
+  const el=document.getElementById('f-img-urls');
+  if(el)el.value=currentImages.filter(x=>x.type==='url').map(x=>x.src).join('\n');
 }
 // 壓縮:最長邊 1600px、JPEG 品質 0.85(蛋白石細節足夠,檔案約縮到 1/5)
 function compressImage(file){
@@ -804,37 +833,37 @@ async function handleImgFiles(input){
   const files=Array.from(input.files);
   input.value='';
   if(!files.length)return;
-  const key=getImgbbKey();
-  let i=0;
+  let i=0, ok=0;
   for(const file of files){
     i++;
     if(file.size>25*1024*1024){toast(`第 ${i} 張超過 25MB，跳過`,true);continue;}
+    let dataUrl;
+    try{ dataUrl=await compressImage(file); }
+    catch(e){ toast(`第 ${i} 張格式無法處理（HEIC 請先轉 JPG，或用手機瀏覽器操作）`,true); continue; }
+    toast(`圖片上傳中 ${i}/${files.length}...`);
+    let url='';
     try{
-      const dataUrl=await compressImage(file);
-      if(!key){
-        // 沒有 API Key:退回舊的 base64 模式(仍可用,但資料庫較肥、前台較慢)
-        currentImages.push({src:dataUrl,type:'base64'});renderImgGrid();
+      url=await uploadToStorage(dataUrl);
+    }catch(e){
+      console.warn('Storage 上傳失敗',e);
+      const key=getImgbbKey();
+      if(key){
+        try{ url=await uploadToImgbb(dataUrl,key); toast(`第 ${i} 張改用 imgbb 備援上傳`); }
+        catch(e2){ console.warn('imgbb 備援也失敗',e2); }
+      }
+      if(!url){
+        toast(e.status===401||e.status===403
+          ? '登入已逾時或沒有上傳權限，請重新整理後再登入一次'
+          : `第 ${i} 張上傳失敗（${e.status||'網路錯誤'}），請稍後再試`, true);
         continue;
       }
-      toast(`圖片上傳中 ${i}/${files.length}...`);
-      const fd=new FormData();
-      fd.append('image',dataUrl.split(',')[1]); // 去掉 data:image/jpeg;base64, 前綴
-      const r=await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(key)}`,{method:'POST',body:fd});
-      const res=await r.json();
-      if(res&&res.success&&res.data&&res.data.url){
-        currentImages.push({src:res.data.url,type:'url'});renderImgGrid();
-      }else{
-        if(res&&res.status_code===400&&/key/i.test(JSON.stringify(res.error||''))){
-          localStorage.removeItem('imgbb_key');
-          toast('imgbb API Key 無效，已清除，請重新選圖再輸入一次',true);return;
-        }
-        toast(`第 ${i} 張上傳失敗`,true);
-      }
-    }catch(e){
-      toast(`第 ${i} 張格式無法處理（HEIC 請先轉 JPG，或用手機瀏覽器操作）`,true);
     }
+    currentImages.push({src:url,type:'url'});
+    syncUrlTextarea();
+    renderImgGrid();
+    ok++;
   }
-  toast('圖片處理完成 ✓');
+  if(ok)toast(`圖片上傳完成 ${ok}/${files.length} ✓`);
 }
 
 function syncUrlImages(){
@@ -864,8 +893,8 @@ function renderImgGrid(){
     </label>`;
 }
 
-function setMainImg(i){const img=currentImages.splice(i,1)[0];currentImages.unshift(img);renderImgGrid();}
-function removeImg(i){currentImages.splice(i,1);renderImgGrid();}
+function setMainImg(i){const img=currentImages.splice(i,1)[0];currentImages.unshift(img);syncUrlTextarea();renderImgGrid();}
+function removeImg(i){currentImages.splice(i,1);syncUrlTextarea();renderImgGrid();}
 
 /* ---- VIDEOS ---- */
 function addVideoUrl(){
@@ -1446,4 +1475,3 @@ document.addEventListener('DOMContentLoaded',async()=>{
 </script>
 </body>
 </html>
-}
