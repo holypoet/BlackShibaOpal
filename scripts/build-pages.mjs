@@ -165,7 +165,7 @@ const SPEC_FIELDS = [
   ['treatment',      '處理方式'],
   ['weight',         '重量'],
   ['size',           '尺寸'],
-  ['gaa_source',     '鑑定資訊'],
+  ['gaa_source',     '資訊來源'],
 ];
 // 處理方式若來自上游業者說法，直接在值後面標明，避免讀成店家自行鑑定的保證
 const specValue = (p, k) => (k === 'treatment' && p.gaa_source && /上游/.test(p.gaa_source))
