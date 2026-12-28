@@ -52,12 +52,12 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           # ⚠️ 新增頁面時記得同步加進這一行，否則檔案產生了卻不會被推上去
-          git add p/ c/ products.html products-lite.json class.html course.html sitemap.xml robots.txt backup/
+          git add index.html p/ c/ products.html products-lite.json class.html course.html sitemap.xml robots.txt backup/
           if git diff --cached --quiet; then
             echo "沒有變更，跳過 commit"
           else
             git commit -m "chore: prerender product pages"
             # 排程與手動可能撞在一起，先 rebase 再 push 比較安全
-            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"   # 衝突時讓流程失敗（不默默略過），避免推送失敗卻看起來成功
             git push
           fi

@@ -114,6 +114,7 @@ nav a:hover{color:var(--text)}
 .card-img img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;image-rendering:auto}
 .card-img .placeholder{font-size:2.5rem;z-index:1}
 .card-body{padding:.75rem}
+a.card{display:block;color:inherit;text-decoration:none}
 .card-category{font-size:9px;letter-spacing:2px;color:var(--muted);text-transform:uppercase;margin-bottom:3px}
 .card-name{font-size:13px;color:#d4cfc4;margin-bottom:5px;font-weight:400;line-height:1.3}
 .card-spec{font-size:10.5px;color:var(--muted);margin-bottom:5px;letter-spacing:.3px}
@@ -395,7 +396,7 @@ footer a:hover{color:var(--text)}
 </div>
 
 <div class="grid-wrap">
-  <div class="grid-title" id="gridTitle">載入商品中...</div>
+  <div class="grid-title" id="gridTitle"><!--HOME-TITLE:START-->載入商品中...<!--HOME-TITLE:END--></div>
 
   <!-- SEO/AI 備援：不執行 JavaScript 的爬蟲（GPTBot、PerplexityBot 等）看不到
        下方由 Supabase 動態載入的商品，這裡提供靜態的分類入口與說明文字，
@@ -423,7 +424,10 @@ footer a:hover{color:var(--text)}
     </div>
   </noscript>
 
-  <div class="product-grid" id="productGrid"></div>
+  <!-- 首頁靜態快照：每次重建商品頁（scripts/build-pages.mjs）把在售商品卡片寫進下面兩個標記之間，
+       讓不執行 JavaScript 的爬蟲也讀得到商品；JavaScript 載入後 render() 會清空並改用資料庫即時資料重畫。
+       標記之間的內容由程式產生，請勿手動編輯。 -->
+  <div class="product-grid" id="productGrid"><!--HOME-SNAPSHOT:START--><!--HOME-SNAPSHOT:END--></div>
   <div id="scrollSentinel" style="height:1px;margin-top:1rem;display:flex;justify-content:center;align-items:center;padding:1rem"></div>
   <div id="emptyMsg"></div>
 </div>

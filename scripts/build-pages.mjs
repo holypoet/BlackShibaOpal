@@ -9,7 +9,7 @@
 // 執行：node scripts/build-pages.mjs（由 GitHub Actions 自動跑）
 // ============================================================
 
-import { mkdir, writeFile, rm, access } from 'node:fs/promises';
+import { mkdir, writeFile, rm, access, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 const SB_URL = 'https://obujbaevimyquefwgnxm.supabase.co';
@@ -828,3 +828,40 @@ Allow: /
 Sitemap: ${SITE}/sitemap.xml
 `);
 console.log('robots.txt 已更新');
+
+// ===== 首頁靜態快照：把在售商品卡片寫進 index.html 的標記之間 =====
+// 只替換 <!--HOME-SNAPSHOT:START-->…<!--HOME-SNAPSHOT:END--> 與 <!--HOME-TITLE:START-->…<!--HOME-TITLE:END-->；
+// 找不到標記就跳過，不動 index.html 其他任何地方。內容只依商品資料決定（不含時間戳），重複執行結果相同。
+// 訪客端 JavaScript 載入後會清空商品區並用資料庫即時資料重畫，所以這份快照只給不執行 JavaScript 的爬蟲看。
+{
+  const homePath = 'index.html';
+  const home = await readFile(homePath, 'utf8');
+  const SNAP = /(<!--HOME-SNAPSHOT:START-->)[\s\S]*?(<!--HOME-SNAPSHOT:END-->)/;
+  const TITLE = /(<!--HOME-TITLE:START-->)[\s\S]*?(<!--HOME-TITLE:END-->)/;
+  if (!SNAP.test(home) || !TITLE.test(home)) {
+    console.warn('⚠ index.html 找不到首頁快照標記，略過首頁快照（index.html 未修改）');
+  } else {
+    const badge = p => p.status === '熱門' ? '<span class="card-status hot">熱門</span>' : '';
+    const card = p => {
+      const img = firstImage(p);
+      const spec = [p.weight, p.size ? `${p.size} mm` : ''].filter(Boolean).join(' · ');
+      return `<a class="card" href="p/${encodeURIComponent(p.id)}.html">` +
+        `<div class="card-img">${img && img !== LOGO ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy">` : ''}${badge(p)}</div>` +
+        `<div class="card-body"><div class="card-category">${esc(p.category || '')}</div>` +
+        `<div class="card-name">${esc(p.name)}</div>` +
+        (spec ? `<div class="card-spec">${esc(spec)}</div>` : '') +
+        `<div class="card-price">${esc(priceText(p))}</div></div></a>`;
+    };
+    const cards = inStock.map(card).join('\n');
+    // 用函式替換：價格含「NT$10」這類字串，若用字串替換，$1、$10 會被當成群組參照
+    const next = home
+      .replace(SNAP, (_, a, b) => `${a}\n${cards}\n${b}`)
+      .replace(TITLE, (_, a, b) => `${a}在售商品 ${inStock.length} 件${b}`);
+    if (next !== home) {
+      await writeFile(homePath, next);
+      console.log(`已更新 index.html 首頁快照（在售 ${inStock.length} 件）`);
+    } else {
+      console.log('index.html 首頁快照無變更');
+    }
+  }
+}
