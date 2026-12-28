@@ -104,8 +104,9 @@ const localImg = u => (u && IMG_MAP[u]) ? SITE + IMG_MAP[u] : u;
 
 // ---- 小工具 ----
 const firstImage = p => {
+  // 有標乾拍／濕拍時，主圖取第一張乾拍（乾在前、濕在後）
   const imgs = Array.isArray(p.images) && p.images.length
-    ? p.images
+    ? sortByShot(p.images)
     : (p.image ? [{ src: p.image }] : []);
   // 只取 http(s) 圖片；base64 圖不能當 og:image，改用 logo
   const hit = imgs.map(i => i && i.src).find(u => u && /^https?:\/\//.test(u));
@@ -130,7 +131,26 @@ const mineLabel = p => {
   return c.trim();
 };
 const caratOf = p => { const m = String(p.weight || '').match(/([0-9]+(?:\.[0-9]+)?)/); return m ? Number(m[1]) : null; };
-const prodNo = p => { const m = String(p.name || '').match(/#\s*([A-Z]?\d+)/); return m ? '#' + m[1] : ''; };
+const prodNo = p => {
+  const m = String(p.name || '').match(/#\s*([A-Z]?\d+)/);
+  if (m) return '#' + m[1];
+  const r = String(p.name || '').match(/原礦\s*\d+/);  // 原礦用「原礦01」編號，不用 #，避免跟裸石 #001 混淆
+  return r ? r[0].replace(/\s+/g, '') : '';
+};
+
+// ---- 秤重商品（原礦）：price_unit='g' 時 price 是每克價，min_order_qty 是最少購買克數 ----
+const isPerGram = p => p.price_unit === 'g';
+const isRaw = p => p.category === '原礦';
+const minQty = p => Number(p.min_order_qty) || 0;
+// 原礦揭露文字（哥哥定稿，程式固定插入）
+const RAW_DISCLOSURE = '秤重出貨：照片與影片為同批示意，每份實際內容不完全相同，依秤重隨機出貨。乾拍是收到時的樣子，濕拍是沾水後顏色較明顯的樣子。原礦未經切磨，火彩表現與磨製結果不保證。產地南澳、礦區 Coober Pedy 為上游業者標示；處理情形依上游業者告知為天然未處理。';
+// 照片／影片拍攝方式：shot='dry' 乾拍、'wet' 濕拍；乾在前、濕在後，沒標的維持原順序
+const SHOT_ORDER = { dry: 0, wet: 2 };
+const SHOT_LABEL = { dry: '乾拍', wet: '濕拍' };
+const shotOf = m => (m && typeof m === 'object' ? m.shot || '' : '');
+const sortByShot = list => list.map((m, i) => ({ m, i }))
+  .sort((a, b) => ((SHOT_ORDER[shotOf(a.m)] ?? 1) - (SHOT_ORDER[shotOf(b.m)] ?? 1)) || (a.i - b.i))
+  .map(x => x.m);
 
 const isSoldOut = p =>
   !(Number(p.stock) > 0) || p.status === '已售出' || p.status === '已預定';
@@ -141,12 +161,35 @@ const ntd = n => 'NT$' + (Number(n) || 0).toLocaleString('zh-TW');
 // 結構化資料也不輸出價格（不把佔位數字當成真實售價交給搜尋引擎）
 const PRICE_ON_REQUEST_MIN = 99999;
 const isPriceOnRequest = p => Number(p.price) >= PRICE_ON_REQUEST_MIN;
-const priceText = p => isPriceOnRequest(p) ? '歡迎私訊詢價' : ntd(p.price);
+const priceText = p => {
+  if (isPriceOnRequest(p)) return '歡迎私訊詢價';
+  if (isPerGram(p)) return `${ntd(p.price)}/g` + (minQty(p) ? `・${minQty(p)}g 起購` : '');
+  return ntd(p.price);
+};
+// 秤重商品結構化資料的價格：最低購買金額（沒填最少克數就用每克價）
+const gramOfferPrice = p => (Number(p.price) || 0) * (minQty(p) || 1);
+// LINE 用的短價格：「NT$10/g，100g 起購」
+const rawPriceShort = p => `${ntd(p.price)}/g` + (minQty(p) ? `，${minQty(p)}g 起購` : '');
 const offerOf = (p, url) => isPriceOnRequest(p) ? undefined : {
   '@type': 'Offer',
   url,
   priceCurrency: 'TWD',
   price: String(Number(p.price) || 0),
+  // 秤重商品（哥哥選 b）：價格寫最低購買金額（每克價 × 最少克數），計量＝最少克數、基準單位 1 公克，
+  // Google 依單位價格換算顯示「NT$10／1 g」，搜尋結果的價格是真實的最低購買金額，不會被讀成整包 NT$10
+  ...(isPerGram(p) ? {
+    price: String(gramOfferPrice(p)),
+    priceSpecification: {
+      '@type': 'UnitPriceSpecification',
+      price: String(gramOfferPrice(p)),
+      priceCurrency: 'TWD',
+      referenceQuantity: {
+        '@type': 'QuantitativeValue', value: minQty(p) || 1, unitCode: 'GRM',
+        valueReference: { '@type': 'QuantitativeValue', value: 1, unitCode: 'GRM' }
+      }
+    },
+    ...(minQty(p) ? { eligibleQuantity: { '@type': 'QuantitativeValue', minValue: minQty(p), unitCode: 'GRM' } } : {})
+  } : {}),
   availability: isSoldOut(p)
     ? 'https://schema.org/SoldOut'
     : 'https://schema.org/InStock',
@@ -198,25 +241,38 @@ const NAV_CATEGORIES = CATEGORIES.filter(c => products.some(p => c.match(p.categ
 const enc = encodeURIComponent;
 const contactHtml = (p, url) => {
   const sold = isSoldOut(p);
+  const perGram = isPerGram(p);
   const msg = sold
     ? `您好，我看到「${p.name}」已售出，想詢問有沒有類似的蛋白石 ${url}`
-    : `您好，我想詢問這個商品：${p.name}（${priceText(p)}） ${url}`;
-  const meta = `data-inquiry="${sold ? 'similar' : 'product'}" data-item-id="${esc(p.id)}" data-item-name="${esc(p.name)}" data-price="${isPriceOnRequest(p) ? 0 : (Number(p.price) || 0)}"`;
+    : perGram
+      ? `您好，我想買${prodNo(p) || p.name}（${rawPriceShort(p)}），想買 ___ 克 ${url}`
+      : `您好，我想詢問這個商品：${p.name}（${priceText(p)}） ${url}`;
+  const meta = `data-inquiry="${sold ? 'similar' : 'product'}" data-item-id="${esc(p.id)}" data-item-name="${esc(p.name)}" data-price="${(isPriceOnRequest(p) || perGram) ? 0 : (Number(p.price) || 0)}"${perGram ? ` data-price-per-g="${Number(p.price) || 0}"` : ''}`;
   return `      <div class="contact">
-        <a class="btn btn-line" href="https://line.me/R/oaMessage/@${LINE_ID}/?${enc(msg)}" target="_blank" rel="noopener" data-ch="line" ${meta}>${sold ? '用 LINE 詢問類似商品' : '用 LINE 詢問這件'}</a>
+        <a class="btn btn-line" href="https://line.me/R/oaMessage/@${LINE_ID}/?${enc(msg)}" target="_blank" rel="noopener" data-ch="line" ${meta}>${sold ? '用 LINE 詢問類似商品' : perGram ? '用 LINE 秤重下單' : '用 LINE 詢問這件'}</a>
         <a class="btn btn-ig" href="https://ig.me/m/${IG_USERNAME}" target="_blank" rel="noopener" data-ch="instagram" ${meta}>用 Instagram 私訊</a>
-        <p class="hint">LINE 會自動帶入商品名稱與連結；用 Instagram 請貼上商品名稱或這頁網址。${BUY_INFO_URL ? `　<a href="${BUY_INFO_URL}">購買須知</a>` : ''}</p>
+        <p class="hint">${perGram ? 'LINE 會自動帶入原礦編號、每克價與連結，填上想買的克數再送出；' : 'LINE 會自動帶入商品名稱與連結；'}用 Instagram 請貼上商品名稱或這頁網址。${BUY_INFO_URL ? `　<a href="${BUY_INFO_URL}">購買須知</a>` : ''}</p>
       </div>`;
 };
 // 舊影片網址（holypoet.github.io/BlackShibaOpal/videos/…）改用本站網址，省一次轉址
 const normVideoUrl = u => String(u || '').replace(/^https?:\/\/holypoet\.github\.io\/BlackShibaOpal\//i, `${SITE}/`);
 const videoHtml = (p, poster) => {
-  const vids = (Array.isArray(p.videos) ? p.videos : [])
-    .map(v => normVideoUrl(v && typeof v === 'object' ? v.url : v)).filter(Boolean);
+  const raw = isRaw(p);
+  const vids = sortByShot(Array.isArray(p.videos) ? p.videos : [])
+    .map(v => ({ u: normVideoUrl(v && typeof v === 'object' ? v.url : v), shot: shotOf(v) })).filter(x => x.u);
   if (!vids.length) return '';
-  const items = vids.map(u => {
-    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u))
-      return `    <video src="${esc(u)}" poster="${esc(poster)}" controls playsinline preload="none"></video>`;
+  // 影片封面：有標乾拍／濕拍的影片不放照片封面，改預先載入第一格（橫式影片配方形照片封面比例不合）
+  const posterOf = shot => shot ? '' : poster;
+  const items = vids.map(({ u, shot }) => {
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u)) {
+      const ps = posterOf(shot);
+      // 原礦影片是 1280×720 橫式，用 16:9 框；其餘維持直式 9:16
+      // 原礦影片有橫式（1280×720）也有直式（720×1280）：不放照片封面、預先載入第一格，框依影片本身比例
+      const tag = `<video src="${esc(u)}"${ps ? ` poster="${esc(ps)}"` : ''}${raw ? ' class="natural"' : ''} controls playsinline preload="${ps ? 'none' : 'metadata'}"></video>`;
+      return shot
+        ? `    <figure class="shot"><figcaption class="shot-${shot}">${SHOT_LABEL[shot]}影片</figcaption>${tag}</figure>`
+        : `    ${tag}`;
+    }
     const yt = u.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/);
     if (yt) return `    <iframe class="yt" src="https://www.youtube.com/embed/${yt[1]}?rel=0" loading="lazy" allowfullscreen title="${esc(p.name)} 影片"></iframe>`;
     const gd = u.match(/drive\.google\.com\/file\/d\/([\w-]+)/);
@@ -225,15 +281,32 @@ const videoHtml = (p, poster) => {
   }).filter(Boolean);
   if (!items.length) return '';
   return `  <section class="videos">
-    <h2>遊彩影片（${items.length}）</h2>
+    <h2>${raw ? '乾拍／濕拍影片' : '遊彩影片'}（${items.length}）</h2>
     <div class="vgrid">
+${items.join('\n')}
+    </div>
+  </section>`;
+};
+// 原礦照片：靜態頁列出全部照片並標乾拍／濕拍（乾在前、濕在後）
+const rawPhotoHtml = p => {
+  if (!isRaw(p)) return '';
+  const imgs = sortByShot(Array.isArray(p.images) ? p.images : [])
+    .filter(i => i && i.src && /^https?:\/\//.test(i.src));
+  if (!imgs.length) return '';
+  const items = imgs.map((i, n) => {
+    const shot = shotOf(i);
+    return `    <figure class="shot">${shot ? `<figcaption class="shot-${shot}">${SHOT_LABEL[shot]}</figcaption>` : ''}<img src="${esc(localImg(i.src))}" alt="${esc(p.name)}${shot ? ' ' + SHOT_LABEL[shot] : ''} ${n + 1}" loading="lazy"></figure>`;
+  });
+  return `  <section class="videos">
+    <h2>乾拍／濕拍照片（${items.length}）</h2>
+    <div class="pgrid">
 ${items.join('\n')}
     </div>
   </section>`;
 };
 // 私訊按鈕點擊 → GA 事件（與首頁彈窗同名：contact_line / contact_instagram）
 // 私訊按鈕點擊 → GA 事件 contact_line／contact_instagram；inquiry_type 分 product／similar／course，source_page 取自 <body data-page>
-const contactTrackScript = `<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;var p={inquiry_type:a.dataset.inquiry||'product',source_page:document.body.dataset.page||'static'};if(a.dataset.itemId){p.item_id=a.dataset.itemId;p.item_name=a.dataset.itemName;p.price=Number(a.dataset.price)||0;p.currency='TWD';}gtag('event','contact_'+a.dataset.ch,p);});</script>`;
+const contactTrackScript = `<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;var p={inquiry_type:a.dataset.inquiry||'product',source_page:document.body.dataset.page||'static'};if(a.dataset.itemId){p.item_id=a.dataset.itemId;p.item_name=a.dataset.itemName;p.price=Number(a.dataset.price)||0;p.currency='TWD';if(a.dataset.pricePerG){p.price_per_g=Number(a.dataset.pricePerG);p.price_unit='g';}}gtag('event','contact_'+a.dataset.ch,p);});</script>`;
 
 // ---- 同類在售：同礦區、體色相近、價格相近的在售商品（最多 3 件）----
 const inStock = products.filter(p => !isSoldOut(p));
@@ -241,7 +314,7 @@ const similarOf = p => {
   const tp = toneN(p), mp = mineLabel(p), pp = isPriceOnRequest(p) ? null : Number(p.price) || null;
   const topCat = c => String(c || '').startsWith('成品') ? '成品' : String(c || '');
   return inStock
-    .filter(q => q.id !== p.id)
+    .filter(q => q.id !== p.id && isRaw(q) === isRaw(p))  // 原礦只推原礦；裸石、成品不推原礦
     .map(q => {
       let score = 0;
       if (mp && mineLabel(q) === mp) score += 3;
@@ -331,6 +404,14 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem}
 .vgrid video,.vgrid iframe{width:100%;aspect-ratio:9/16;max-height:520px;background:#000;border:1px solid var(--border);display:block}
 .vgrid iframe.yt{aspect-ratio:16/9}
+.vgrid video.natural{aspect-ratio:auto;height:auto;max-height:520px;object-fit:contain}
+.vgrid figure.shot,.pgrid figure.shot{margin:0;position:relative}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.75rem}
+.pgrid img{width:100%;aspect-ratio:1;object-fit:cover;display:block;border:1px solid var(--border);background:var(--bg3)}
+figure.shot figcaption{position:absolute;top:6px;left:6px;z-index:1;font-size:12px;letter-spacing:1px;padding:2px 8px;color:#fff;border-radius:2px;background:rgba(0,0,0,.6)}
+figure.shot figcaption.shot-dry{background:rgba(120,90,40,.9)}
+figure.shot figcaption.shot-wet{background:rgba(30,80,130,.9)}
+.raw-note{font-size:.9rem;line-height:1.8;background:var(--bg3);border:1px solid var(--border);border-left:3px solid #8a7a50;padding:.75rem 1rem;margin:0 0 1rem;border-radius:3px}
 .cta-sub{font-size:12px;margin-top:.75rem;display:inline-block}
 /* 同類在售 */
 .similar{margin-top:2.5rem}
@@ -490,12 +571,13 @@ for (const p of products) {
       <div class="item"><div class="cat" style="border:0;padding:0;background:0">${esc(p.category || '')}</div></div>
       <h1>${esc(p.name)}</h1>
       <div class="price-lg">${esc(priceText(p))}${isSoldOut(p) ? '　<span class="sold">已售出／已預定</span>' : ''}</div>
-      <p>${esc(desc)}</p>
+${isRaw(p) ? `      <p class="raw-note">${esc(RAW_DISCLOSURE)}</p>\n` : ''}      <p>${esc(desc)}</p>
 ${rows ? `      <table class="spec">\n${rows}\n      </table>` : ''}
 ${contactHtml(p, url)}
       <a class="cta-sub" href="${spa}">在主站查看全部照片 →</a>
     </div>
   </article>
+${rawPhotoHtml(p)}
 ${videoHtml(p, img)}
 ${similarHtml(p)}
 </main>`;
@@ -570,7 +652,8 @@ ${products.length
 // ============================================================
 await writeFile('products-lite.json', JSON.stringify({
   generated_at: new Date().toISOString(),
-  items: inStock.map(p => ({
+  // 原礦（秤重販售）不給估價工具推薦：估價工具配對的是單顆石頭
+  items: inStock.filter(p => !isRaw(p) && !isPerGram(p)).map(p => ({
     id: p.id, no: prodNo(p), name: p.name,
     price: isPriceOnRequest(p) ? null : (Number(p.price) || 0), price_text: priceText(p),
     url: `${SITE}/p/${encodeURIComponent(p.id)}.html`, img: firstImage(p),
@@ -579,7 +662,7 @@ await writeFile('products-lite.json', JSON.stringify({
     diaphaneity: p.diaphaneity || '', category: p.category || ''
   }))
 }) + '\n');
-console.log(`已產生 /products-lite.json（在售 ${inStock.length} 件）`);
+console.log(`已產生 /products-lite.json（在售 ${inStock.filter(p => !isRaw(p) && !isPerGram(p)).length} 件，不含原礦）`);
 
 // ============================================================
 // 3c) 課堂看石頁 /class.html（上課用平板給學員看；noindex、不進 sitemap、不載 GA）
@@ -607,7 +690,8 @@ ${vids[0]
     </article>`;
   };
   const sections = bands.map(([label, fn]) => {
-    const list = inStock.map(p => ({ ...p, price: Number(p.price) || 0 })).filter(fn);
+    // 課堂看石頁只放單顆石頭；原礦（秤重販售）不放
+    const list = inStock.filter(p => !isRaw(p) && !isPerGram(p)).map(p => ({ ...p, price: Number(p.price) || 0 })).filter(fn);
     return list.length ? `  <h2 class="class-band">${esc(label)}（${list.length}）</h2>\n  <div class="class-grid">\n${list.map(card).join('\n')}\n  </div>` : '';
   }).filter(Boolean).join('\n');
   const body = `<main class="wrap">
@@ -625,7 +709,7 @@ ${sections || '  <p class="empty">目前沒有在售的商品。</p>'}
     ogImage: LOGO, jsonld: { '@context': 'https://schema.org', '@type': 'WebPage', name: '課堂看石' },
     body, robots: 'noindex,nofollow', ga: false, page: 'class'
   }));
-  console.log(`已產生 /class.html（在售 ${inStock.length} 件，noindex）`);
+  console.log(`已產生 /class.html（在售 ${inStock.filter(p => !isRaw(p) && !isPerGram(p)).length} 件，不含原礦，noindex）`);
 }
 
 // ============================================================
