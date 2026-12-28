@@ -152,6 +152,10 @@ nav a:hover{color:var(--text)}
 .img-slide.video-slide{background:#000;padding:0}
 .img-slide.video-slide iframe{width:100%;height:100%;border:none}
 .slide-label{position:absolute;top:8px;left:8px;font-size:10px;letter-spacing:1px;padding:2px 8px;background:rgba(0,0,0,.6);color:#fff;border-radius:2px}
+.slide-label.shot-dry{background:rgba(120,90,40,.85)}
+.slide-label.shot-wet{background:rgba(30,80,130,.85)}
+.img-slide{position:relative}
+.raw-note{font-size:12px;line-height:1.8;color:#b8b0a4;background:var(--bg3);border:1px solid var(--border);border-left:3px solid #8a7a50;padding:.75rem 1rem;margin:-.5rem 0 1.25rem;border-radius:3px}
 .img-slide .ph{font-size:5rem}
 .slider-btn{position:absolute;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.5);border:none;color:#fff;font-size:18px;width:36px;height:36px;cursor:pointer;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:2;transition:background .2s}
 .slider-btn:hover{background:rgba(0,0,0,.8)}
@@ -501,14 +505,28 @@ function productUrl(p){
 }
 function openLine(){
   const p=currentProduct; if(!p)return;
-  track('contact_line',{item_name:p.name});
-  const msg=encodeURIComponent('您好，我想詢問這個商品：'+p.name+'（'+priceLabel(p)+'） '+productUrl(p));
+  track('contact_line',Object.assign({item_name:p.name},gaUnitParams(p)));
+  const msg=encodeURIComponent(isPerGram(p)
+    ? '您好，我想買'+rawNo(p)+'（'+rawPriceShort(p)+'），想買 ___ 克 '+productUrl(p)
+    : '您好，我想詢問這個商品：'+p.name+'（'+priceLabel(p)+'） '+productUrl(p));
   // oaMessage 格式：ID 要帶 @
   window.open('https://line.me/R/oaMessage/@'+LINE_ID+'/?'+msg,'_blank');
 }
 // ===== 海外聯絡管道：訊息內容自動跟隨介面語言 =====
+// 原礦編號（名稱裡的「原礦01」）與 LINE 用的短價格「NT$10/g，100g 起購」
+function rawNo(p){ const m=String(p.name||'').match(/原礦\s*\d+/); return m?m[0].replace(/\s+/g,''):p.name; }
+function rawPriceShort(p){
+  const min=Number(p.min_order_qty)||0;
+  return 'NT$'+Number(p.price).toLocaleString()+'/g'+(min?'，'+min+'g 起購':'');
+}
 function inquiryText(){
   const p=currentProduct; if(!p)return '';
+  if(isPerGram(p)){
+    const min=Number(p.min_order_qty)||0;
+    return currentLang==='en'
+      ? 'Hello! I would like to buy '+rawNo(p)+' (NT$'+Number(p.price).toLocaleString()+'/g'+(min?', min '+min+'g':'')+'). Weight I want: ___ g '+productUrl(p)
+      : '您好，我想買'+rawNo(p)+'（'+rawPriceShort(p)+'），想買 ___ 克 '+productUrl(p);
+  }
   const price=priceLabel(p);
   return currentLang==='en'
     ? 'Hello! I am interested in this item: '+p.name+' ('+price+') '+productUrl(p)
@@ -650,6 +668,7 @@ const i18n = {
     spec_diaphaneity: '透明度 DIAPHANEITY', spec_treatment: '優化處理 TREATMENT',
     spec_source: '資訊來源 SOURCE', video_title: '🎬 商品影片',
     line_chat: 'LINE 私訊詢問', line_add: '加 LINE 好友（首次使用）',
+    line_order_weight: '用 LINE 秤重下單', shot_dry: '乾拍', shot_wet: '濕拍', video_word: '影片',
     share_line: '分享到 LINE', share_copy: '複製連結',
     intl_label: '其他聯絡方式 · Other ways to reach us',
     contact_ig: 'Instagram DM', contact_fb: 'Messenger',
@@ -692,6 +711,7 @@ const i18n = {
     spec_diaphaneity: 'Diaphaneity', spec_treatment: 'Treatment',
     spec_source: 'Source', video_title: '🎬 Video',
     line_chat: 'LINE Message', line_add: 'Add LINE Friend (First time)',
+    line_order_weight: 'Order by weight on LINE', shot_dry: 'Dry', shot_wet: 'Wet', video_word: 'video',
     share_line: 'Share via LINE', share_copy: 'Copy Link',
     intl_label: 'Message us',
     contact_ig: 'Instagram DM', contact_fb: 'Messenger',
@@ -765,8 +785,34 @@ const PRICE_ON_REQUEST_MIN = 99999;
 function isPriceOnRequest(p){ return Number(p && p.price) >= PRICE_ON_REQUEST_MIN; }
 function priceLabel(p, spaced){
   if(isPriceOnRequest(p)) return currentLang==='en' ? 'Price on request' : '歡迎私訊詢價';
+  if(isPerGram(p)){
+    const unit='NT$' + Number(p.price).toLocaleString() + '/g';
+    const min=Number(p.min_order_qty)||0;
+    if(!min) return unit;
+    return currentLang==='en' ? unit+' · min '+min+'g' : unit+'・'+min+'g 起購';
+  }
   return 'NT$' + (spaced ? ' ' : '') + Number(p.price).toLocaleString();
 }
+
+// ===== 秤重商品（原礦）：price_unit='g' 時 price 是每克價，不是整件價 =====
+function isPerGram(p){ return !!p && p.price_unit==='g'; }
+// 排序／統計用的「一份」價格：秤重商品用最低購買金額（每克價 × 最少克數）
+function effectivePrice(p){
+  const n=Number(p&&p.price)||0;
+  return isPerGram(p) ? n*(Number(p.min_order_qty)||1) : n;
+}
+// GA 用的價格：秤重商品不把每克價當整件價送出
+function gaPrice(p){ return (isPriceOnRequest(p)||isPerGram(p)) ? 0 : (Number(p.price)||0); }
+function gaUnitParams(p){ return isPerGram(p) ? {price_per_g:Number(p.price)||0, price_unit:'g', min_order_g:Number(p.min_order_qty)||0} : {}; }
+// 原礦揭露文字（哥哥定稿，程式固定插入，不靠商品說明手寫）
+const RAW_DISCLOSURE='秤重出貨：照片與影片為同批示意，每份實際內容不完全相同，依秤重隨機出貨。乾拍是收到時的樣子，濕拍是沾水後顏色較明顯的樣子。原礦未經切磨，火彩表現與磨製結果不保證。產地南澳、礦區 Coober Pedy 為上游業者標示；處理情形依上游業者告知為天然未處理。';
+// 照片／影片的拍攝方式：shot='dry'（乾拍）／'wet'（濕拍）；顯示順序乾在前、濕在後，沒標的維持原順序
+const SHOT_ORDER={dry:0,wet:2};
+function shotOf(m){ return m && typeof m==='object' ? (m.shot||'') : ''; }
+function sortByShot(list){
+  return list.map((m,i)=>({m,i})).sort((a,b)=>((SHOT_ORDER[shotOf(a.m)]??1)-(SHOT_ORDER[shotOf(b.m)]??1))||(a.i-b.i)).map(x=>x.m);
+}
+function shotLabel(shot){ return shot==='dry'?t('shot_dry'):shot==='wet'?t('shot_wet'):''; }
 
 async function getProducts(filter=''){
   await imgMapReady;
@@ -1007,8 +1053,8 @@ async function render(){
   }
 
   const sort=document.getElementById('sortSelect')?.value||'newest';
-  if(sort==='price-low') list.sort((a,b)=>(a.price||0)-(b.price||0));
-  else if(sort==='price-high') list.sort((a,b)=>(b.price||0)-(a.price||0));
+  if(sort==='price-low') list.sort((a,b)=>effectivePrice(a)-effectivePrice(b));
+  else if(sort==='price-high') list.sort((a,b)=>effectivePrice(b)-effectivePrice(a));
   else if(currentTag!=='new') list.sort((a,b)=>(a.status==='熱門'?-1:b.status==='熱門'?1:0));
 
   const SOLD_STATUS=['已售出','已預定'];
@@ -1036,26 +1082,34 @@ function openModal(id){
   if(!p && /^\d+$/.test(String(id))) p=cachedProducts[Number(id)];
   if(!p) return;
   currentProduct=p;
-  track('view_item',{item_id:p.id,item_name:p.name,price:isPriceOnRequest(p)?0:(Number(p.price)||0),currency:'TWD'});
+  track('view_item',Object.assign({item_id:p.id,item_name:p.name,price:gaPrice(p),currency:'TWD'},gaUnitParams(p)));
   
   const isSold=p.status==='已售出'||p.status==='已預定';
   // 多圖輪播
   const imgs=Array.isArray(p.images)&&p.images.length?p.images:(p.image?[{src:p.image}]:[]);
   const vids=Array.isArray(p.videos)?p.videos:[];
   // 合併圖片和影片成一個輪播
+  // 照片在前、影片在後；各自依拍攝方式排序（乾拍在前、濕拍在後）
+  const imgsSorted=sortByShot(imgs), vidsSorted=sortByShot(vids);
   const allSlides=[
-    ...imgs.map(img=>({type:'image',src:imgUrl(img.src||img)})),
-    ...vids.map(v=>({type:'video',url:v.url||v}))
+    ...imgsSorted.map(img=>({type:'image',src:imgUrl(img.src||img),shot:shotOf(img)})),
+    ...vidsSorted.map(v=>({type:'video',url:v.url||v,shot:shotOf(v)}))
   ];
+  // 影片封面：有標拍攝方式就用同一組的第一張照片，避免濕拍影片配乾拍封面
+  const posterFor=shot=>{
+    const same=shot?imgsSorted.find(i=>shotOf(i)===shot):null;
+    if(shot && !same) return '';
+    return imgUrl((same&&same.src)||(imgsSorted[0]&&imgsSorted[0].src)||p.image||'');
+  };
   const totalSlides=allSlides.length;
   const slidesHtml=allSlides.map((s,i)=>{
     if(s.type==='image'){
-      return `<div class="img-slide"><img src="${esc(s.src)}" alt="${esc(seoAlt(p))}" loading="lazy" onerror="this.style.display='none';this.insertAdjacentHTML('afterend','<span class=\\'ph\\'>${EMOJI[p.category]||'💎'}</span>')"></div>`;
+      return `<div class="img-slide">${s.shot?`<span class="slide-label shot-${s.shot}">${shotLabel(s.shot)}</span>`:''}<img src="${esc(s.src)}" alt="${esc(seoAlt(p))}" loading="lazy" onerror="this.style.display='none';this.insertAdjacentHTML('afterend','<span class=\\'ph\\'>${EMOJI[p.category]||'💎'}</span>')"></div>`;
     } else {
       // 直連影片檔(.mp4/.webm/.mov,例如放在 GitHub repo videos/ 資料夾):原生 <video> 內嵌播放
       if(/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(s.url)){
-        const poster=imgUrl((imgs[0]&&imgs[0].src)||p.image||'');
-        return `<div class="img-slide video-slide"><span class="slide-label">▶ 影片</span><video src="${esc(s.url)}"${poster?` poster="${esc(poster)}"`:''} controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;background:#000"></video></div>`;
+        const poster=posterFor(s.shot);
+        return `<div class="img-slide video-slide"><span class="slide-label${s.shot?' shot-'+s.shot:''}">▶ ${s.shot?shotLabel(s.shot)+(currentLang==='en'?' ':'')+t('video_word'):'影片'}</span><video src="${esc(s.url)}"${poster?` poster="${esc(poster)}"`:''} controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;background:#000"></video></div>`;
       }
       // 解析影片 embed URL
       let embedUrl=s.url;
@@ -1116,7 +1170,7 @@ function openModal(id){
     ${si(t('spec_origin'),originStr,true)}
     ${si(t('spec_weight'),p.weight)}
     ${si(t('spec_size'),p.size)}
-    ${si(t('spec_stock'),p.stock!=null?`${p.stock} 件`:'')}
+    ${isPerGram(p)?'':si(t('spec_stock'),p.stock!=null?`${p.stock} 件`:'')}
   </div>`;
 
   // Tab 2: GAA 描述
@@ -1153,6 +1207,7 @@ function openModal(id){
       <div class="modal-category">${esc(p.category||'')}</div>
       <div class="modal-name">${esc(p.name)}</div>
       <div class="modal-price">${esc(priceLabel(p, true))}</div>
+      ${p.category==='原礦'?`<div class="raw-note">${esc(RAW_DISCLOSURE)}</div>`:''}
       
       <div class="detail-tabs">
         <button class="detail-tab active" onclick="switchTab(0,this)">${t('tab_spec')}</button>
@@ -1168,11 +1223,11 @@ function openModal(id){
       ${isSold
         ?`<button class="modal-cta sold-out" disabled style="margin-top:1rem">${p.status==='已預定'?t('btn_reserved'):t('btn_sold')}</button>`
         :`<div>
-          <button class="modal-cta" onclick="toggleOrderForm()" style="margin-top:1rem">${t('btn_buy')}</button>
-          <div class="contact-stack${currentLang==='en'?' intl-first':''}">
+          ${isPerGram(p)?'':`<button class="modal-cta" onclick="toggleOrderForm()" style="margin-top:1rem">${t('btn_buy')}</button>`}
+          <div class="contact-stack${currentLang==='en'?' intl-first':''}"${isPerGram(p)?' style="margin-top:1rem"':''}>
           <button class="line-btn" onclick="openLine()">
             <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.627-.63h2.386c.349 0 .63.285.63.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.627-.63.349 0 .631.285.631.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.281.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>
-            ${t("line_chat")}
+            ${isPerGram(p)?t("line_order_weight"):t("line_chat")}
           </button>
           <button class="line-add-btn" onclick="addLineFriend()">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="#06C755"><path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.627-.63h2.386c.349 0 .63.285.63.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.627-.63.349 0 .631.285.631.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.281.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>
@@ -1186,7 +1241,7 @@ function openModal(id){
           </div>
         </div>`
       }
-      <div class="order-form" id="orderForm">
+      ${isPerGram(p)?'':`<div class="order-form" id="orderForm">
         <h3>填寫訂購資料</h3>
         <div class="form-group">
           <label>${t('label_name')}</label>
@@ -1219,7 +1274,7 @@ function openModal(id){
           <div class="order-success-icon">✅</div>
           <p>${t('order_success')}</p>
         </div>
-      </div>
+      </div>`}
     </div>`;
   sliderIdx=0;
   document.getElementById('modalContent').dataset.pid=p.id;
@@ -1266,6 +1321,9 @@ async function submitOrder(){
         closeModal();
         allProductsAt=0; // 讓快取失效,重抓最新庫存
         render(); // 重新整理列表，讓售出狀態立即反映
+      } else if(reason==='order_via_line'){
+        alert('此商品為秤重販售，請用 LINE 秤重下單。');
+        resetBtn();
       } else if(reason==='rate_limited'){
         alert('操作太頻繁，請一分鐘後再試');
         resetBtn();
@@ -1297,7 +1355,7 @@ async function submitOrder(){
       }).catch(()=>{});
     }
     // P2-1:顯示訂單編號(與後台一致:id 末 6 碼大寫)+ 複製 + LINE 通知賣家
-    track('purchase',{transaction_id:res.order_id||'',value:isPriceOnRequest(p)?0:(Number(p.price)||0),currency:'TWD',items:[{item_id:p.id,item_name:p.name}]});
+    track('purchase',{transaction_id:res.order_id||'',value:gaPrice(p),currency:'TWD',items:[{item_id:p.id,item_name:p.name}]});
     const code=(res.order_id||'').toString().slice(-6).toUpperCase();
     lastOrder=code?{code, name:p.name}:null;
     const box=document.getElementById('orderSuccess');

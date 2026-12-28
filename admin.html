@@ -96,6 +96,13 @@ select option{background:var(--bg2)}
 .img-thumb .img-actions{position:absolute;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;gap:6px}
 .img-thumb:hover .img-actions{display:flex}
 .img-action-btn{font-size:11px;padding:4px 8px;background:var(--bg2);border:1px solid var(--border);color:var(--text);cursor:pointer;border-radius:3px;font-family:inherit}
+.img-shot{position:absolute;top:4px;left:4px;z-index:2;font-size:11px;padding:2px 4px;border-radius:3px;border:1px solid var(--border);background:rgba(0,0,0,.75);color:#fff;font-family:inherit}
+.img-shot.dry,.video-shot.dry{border-color:#a08040;background:rgba(120,90,40,.9);color:#fff}
+.img-shot.wet,.video-shot.wet{border-color:#4080b0;background:rgba(30,80,130,.9);color:#fff}
+.video-shot{font-size:12px;padding:4px 6px;border-radius:3px;border:1px solid var(--border);background:var(--bg2);color:var(--text);font-family:inherit}
+.raw-hint{font-size:12px;line-height:1.7;color:#e0c070;background:#1e1a0e;border:1px solid #4a4010;border-radius:4px;padding:.6rem .8rem;margin-bottom:1rem}
+#rawUnitWrap{display:none}
+input:disabled,select:disabled{opacity:.4;cursor:not-allowed}
 .img-thumb.primary::after{content:'主圖';position:absolute;bottom:0;left:0;right:0;background:rgba(155,133,216,.8);font-size:10px;text-align:center;padding:2px;color:#fff}
 .img-upload-btn{
   aspect-ratio:1;border:2px dashed var(--border);border-radius:4px;
@@ -236,7 +243,7 @@ select option{background:var(--bg2)}
           </div>
           <div class="form-group">
             <label>商品分類 *</label>
-            <select id="f-category">
+            <select id="f-category" onchange="applyRawMode(true)">
               <option value="">選擇分類</option>
               <option>原礦</option><option>裸石</option><option>半成品</option>
               <option disabled>──成品──</option>
@@ -250,7 +257,7 @@ select option{background:var(--bg2)}
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>售價（TWD）*</label>
+            <label id="priceLabel">售價（TWD）*</label>
             <input type="number" id="f-price" placeholder="例：1200">
           </div>
           <div class="form-group">
@@ -261,6 +268,30 @@ select option{background:var(--bg2)}
               <option value="已預定">已預定</option>
               <option value="已售出">已售出</option>
             </select>
+          </div>
+        </div>
+        <!-- 秤重販售（原礦）：price 存每克價，price_unit='g'，min_order_qty 存最少購買克數 -->
+        <div id="rawUnitWrap">
+          <div class="raw-hint" id="rawHint">原礦（秤重販售）：售價請填<b>每克價</b>；克拉、尺寸、體色、透明度、細分、遊彩不適用，已鎖定，存檔時自動清空。照片與影片請逐一標「乾拍／濕拍」，前台會依乾在前、濕在後排序。官網不開表單結帳，顧客用 LINE 秤重下單。庫存數量請填 1（代表上架中，不是件數）。</div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>計價單位</label>
+              <select id="f-price-unit" onchange="applyRawMode()">
+                <option value="">整件</option>
+                <option value="g">每克（g）</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>最少購買克數 *</label>
+              <input type="number" id="f-min-qty" placeholder="例：100" min="1">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>總庫存克數（選填，日後秤重結帳用）</label>
+              <input type="number" id="f-stock-qty" placeholder="待確認可留空" min="0" step="0.1">
+            </div>
+            <div class="form-group"></div>
           </div>
         </div>
         <div class="form-row full">
@@ -870,15 +901,53 @@ function syncUrlImages(){
   const urls=document.getElementById('f-img-urls').value.split('\n').map(u=>u.trim()).filter(u=>u.startsWith('http'));
   const urlImgs=currentImages.filter(i=>i.type==='url');
   const b64Imgs=currentImages.filter(i=>i.type==='base64');
-  const newUrls=urls.map(u=>({src:u,type:'url'}));
+  // 保留既有照片的乾拍／濕拍標記（只改網址文字框時不要洗掉）
+  const prev=new Map(urlImgs.map(i=>[i.src,i]));
+  const newUrls=urls.map(u=>{const o=prev.get(u);return o?{...o}:{src:u,type:'url'};});
   currentImages=[...b64Imgs,...newUrls];
   renderImgGrid();
 }
 
+/* ---- 原礦：乾拍／濕拍標記與秤重欄位 ---- */
+const RAW_NA_FIELDS=['f-weight','f-size','f-body-tone','f-diaphaneity','f-natural-subtype','f-play-of-colour'];
+function isRawMode(){ return document.getElementById('f-category')?.value==='原礦' || document.getElementById('f-price-unit')?.value==='g'; }
+function shotSelectHtml(kind,i,m){
+  const shot=(m&&m.shot)||'';
+  if(!isRawMode() && !shot) return '';
+  const cls=kind==='img'?'img-shot':'video-shot';
+  return `<select class="${cls} ${shot}" onchange="setShot('${kind}',${i},this.value)" title="拍攝方式">
+    <option value=""${shot?'':' selected'}>未標</option>
+    <option value="dry"${shot==='dry'?' selected':''}>乾拍</option>
+    <option value="wet"${shot==='wet'?' selected':''}>濕拍</option>
+  </select>`;
+}
+function setShot(kind,i,val){
+  const arr=kind==='img'?currentImages:currentVideos;
+  if(!arr[i]) return;
+  if(val) arr[i].shot=val; else delete arr[i].shot;
+  kind==='img'?renderImgGrid():renderVideoList();
+}
+// 乾在前、濕在後；同一組維持原順序（存檔前整理，主圖會是第一張乾拍）
+function sortByShot(list){
+  const ord={dry:0,wet:2};
+  return list.map((m,i)=>({m,i})).sort((a,b)=>((ord[a.m&&a.m.shot]??1)-(ord[b.m&&b.m.shot]??1))||(a.i-b.i)).map(x=>x.m);
+}
+// fromCategory=true：從分類選單切換時，原礦自動帶入「每克」
+function applyRawMode(fromCategory){
+  const cat=document.getElementById('f-category')?.value||'';
+  const unitEl=document.getElementById('f-price-unit');
+  if(fromCategory && cat==='原礦' && unitEl && !unitEl.value) unitEl.value='g';
+  const raw=isRawMode();
+  document.getElementById('rawUnitWrap').style.display=raw?'block':'none';
+  document.getElementById('priceLabel').textContent=(unitEl&&unitEl.value==='g')?'每克價（TWD/g）*':'售價（TWD）*';
+  RAW_NA_FIELDS.forEach(id=>{const el=document.getElementById(id); if(el) el.disabled=(cat==='原礦');});
+  renderImgGrid();renderVideoList();
+}
 function renderImgGrid(){
   const grid=document.getElementById('imgGrid');
   const thumbs=currentImages.map((img,i)=>`
     <div class="img-thumb ${i===0?'primary':''}">
+      ${shotSelectHtml('img',i,img)}
       <img src="${esc(img.src)}" alt="">
       <div class="img-actions">
         ${i>0?`<button class="img-action-btn" onclick="setMainImg(${i})">主圖</button>`:''}
@@ -980,6 +1049,7 @@ function renderVideoList(){
         <div class="video-type">${v.type}</div>
         <div class="video-url">${esc(v.url)}</div>
       </div>
+      ${shotSelectHtml('video',i,v)}
       <button class="video-del" onclick="removeVideo(${i})">刪除</button>
     </div>`).join('');
 }
@@ -1204,6 +1274,8 @@ function clearForm(){
   ['f-category','f-status','f-country-select','f-origin','f-photo-source','f-variety','f-natural-subtype','f-composite-type','f-absorbency','f-play-of-colour','f-body-tone','f-diaphaneity','f-treatment','f-gaa-source'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('f-status').value='販售中';
   document.getElementById('f-stock').value='';
+  ['f-price-unit','f-min-qty','f-stock-qty'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  unitColsExist=false;
   document.getElementById('editId').value='';
   document.getElementById('deleteBtn').style.display='none';
   document.getElementById('formTitle').textContent='新增商品';
@@ -1211,6 +1283,7 @@ function clearForm(){
   document.getElementById('f-country').style.display='none';
   document.getElementById('f-country-select').value='';
   updateVarietyFields();
+  applyRawMode();
   renderImgGrid();renderVideoList();
 }
 
@@ -1222,6 +1295,17 @@ function saveProduct(){
   if(!name){toast('請填入商品名稱',true);return;}
   if(!cat){toast('請選擇商品分類',true);return;}
   if(!price){toast('請填入售價',true);return;}
+  const unit=document.getElementById('f-price-unit')?.value||'';
+  const isRawCat=cat==='原礦';
+  const minQtyV=document.getElementById('f-min-qty')?.value||'';
+  const stockQtyV=document.getElementById('f-stock-qty')?.value||'';
+  if(isRawCat && unit!=='g'){toast('原礦請把計價單位設為「每克」',true);return;}
+  if(unit==='g' && !(Number(minQtyV)>0)){toast('請填入最少購買克數',true);return;}
+  if(unit==='g'){
+    const unl=[...currentImages,...currentVideos].filter(m=>!m.shot).length;
+    if(unl && !confirm(`還有 ${unl} 個照片／影片沒標乾拍或濕拍，前台不會顯示標籤。確定要存檔嗎？`)) return;
+  }
+  currentImages=sortByShot(currentImages); currentVideos=sortByShot(currentVideos);
   
   const editId=document.getElementById('editId').value;
   const gv=id=>document.getElementById(id)?.value||'';
@@ -1255,6 +1339,14 @@ function saveProduct(){
     videos:currentVideos,
     image:currentImages[0]?.src||''
   };
+  // 原礦不適用的欄位一律清空，不留舊值或猜值
+  if(isRawCat) RAW_NA_FIELDS.forEach(id=>{const k={'f-weight':'weight','f-size':'size','f-body-tone':'body_tone','f-diaphaneity':'diaphaneity','f-natural-subtype':'natural_subtype','f-play-of-colour':'play_of_colour'}[id]; product[k]='';});
+  // 秤重欄位：資料庫加欄位（migration）前，一般商品不送這三個欄位，避免存檔失敗
+  if(unit==='g' || unitColsExist){
+    product.price_unit=unit||null;
+    product.min_order_qty=unit==='g'?Number(minQtyV):null;
+    product.stock_qty=stockQtyV===''?null:Number(stockQtyV);
+  }
 
   // 變更按鈕狀態防止重複點擊
   const btn = document.querySelector('.btn-primary');
@@ -1295,6 +1387,10 @@ async function editProduct(id){
   document.getElementById('f-name').value=p.name||'';
   document.getElementById('f-category').value=p.category||'';
   document.getElementById('f-price').value=p.price||'';
+  unitColsExist=Object.prototype.hasOwnProperty.call(p,'price_unit');
+  document.getElementById('f-price-unit').value=p.price_unit||'';
+  document.getElementById('f-min-qty').value=p.min_order_qty??'';
+  document.getElementById('f-stock-qty').value=p.stock_qty??'';
   document.getElementById('f-status').value=p.status||'販售中';
   document.getElementById('f-desc').value=p.description||'';
   document.getElementById('f-tags').value=p.tags||'';
@@ -1324,11 +1420,13 @@ async function editProduct(id){
   sv('f-gaa-source',p.gaa_source);
   
   updateVarietyFields();
-  currentImages=p.images||[];
-  currentVideos=p.videos||[];
+  // 有標乾拍／濕拍時，後台也照前台順序顯示（乾在前、濕在後）
+  currentImages=sortByShot(p.images||[]);
+  currentVideos=sortByShot(p.videos||[]);
   if(!currentImages.length&&p.image)currentImages=[{src:p.image,type:'url'}];
   const urlImgs=currentImages.filter(i=>i.type==='url').map(i=>i.src).join('\n');
   document.getElementById('f-img-urls').value=urlImgs;
+  applyRawMode();
   renderImgGrid();renderVideoList();
   document.getElementById('deleteBtn').style.display='inline-block';
   document.getElementById('formTitle').textContent='編輯商品';
@@ -1397,7 +1495,7 @@ async function renderList(){
     return `<div class="product-row">
       <div class="product-row-img">${img?`<img src="${esc(img)}" alt="">`:`<span>${EMOJI[p.category]||'💎'}</span>`}</div>
       <div class="product-row-info"><div class="product-row-name">${esc(p.name)}</div><div class="product-row-meta">${esc(p.category||'')} ${badge} ${imgCount?`<span style="color:var(--accent)">·${imgCount}張圖</span>`:''} ${Array.isArray(p.videos)&&p.videos.length?`<span style="color:#5ecbd8">·${p.videos.length}部影片</span>`:''}</div></div>
-      <div class="product-row-price">NT$${Number(p.price).toLocaleString()}</div>
+      <div class="product-row-price">NT$${Number(p.price).toLocaleString()}${p.price_unit==='g'?`/g<div style="font-size:11px;color:var(--muted)">${p.min_order_qty||'?'}g 起購</div>`:''}</div>
       <div class="product-row-actions"><button class="icon-btn" onclick="editProduct('${p.id}')">編輯</button><button class="icon-btn del" onclick="deleteById('${p.id}')">刪除</button></div>
     </div>`;
   }).join(''):'<div class="empty-list"><p>這個篩選條件沒有商品</p></div>';
@@ -1465,6 +1563,7 @@ document.addEventListener('change',e=>{
   }
 });
 
+let unitColsExist=false; // 讀到的商品資料有 price_unit 欄位（代表資料庫已加欄位）
 /* ---- INIT ---- */
 document.addEventListener('DOMContentLoaded',async()=>{
   const loggedIn=await checkSession();
