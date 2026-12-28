@@ -424,7 +424,14 @@ const listJsonld = (name, desc, url, list) => ({
   mainEntity: {
     '@type': 'ItemList',
     numberOfItems: list.length,
-    itemListElement: list.map((p, i) => ({
+    // 私訊詢價商品沒有可公開的價格，Google 規定商品標記要有 offers（且 offers 必須有價格），
+    // 所以只列名稱與網址、不包成 Product，避免「缺少 offers」錯誤，也不寫假價格或假評價
+    itemListElement: list.map((p, i) => isPriceOnRequest(p) ? ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: p.name,
+      url: `${SITE}/p/${encodeURIComponent(p.id)}.html`
+    }) : ({
       '@type': 'ListItem',
       position: i + 1,
       item: {
@@ -456,7 +463,15 @@ for (const p of products) {
   const price = Number(p.price) || 0;
   const rows  = specRows(p);
 
-  const jsonld = {
+  // 私訊詢價商品：不輸出 Product（沒有可公開的價格就不能有合規的 offers），改用一般網頁標記
+  const jsonld = isPriceOnRequest(p) ? {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    name: p.name,
+    url,
+    description: desc,
+    primaryImageOfPage: img
+  } : {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: p.name,
