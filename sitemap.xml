@@ -22,6 +22,12 @@
     <priority>0.9</priority>
   </url>
   <url>
+    <loc>https://blackshibaopal.com/c/raw.html</loc>
+    <lastmod>2026-12-28</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
     <loc>https://blackshibaopal.com/c/finished.html</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
@@ -67,6 +73,18 @@
     <loc>https://blackshibaopal.com/about.html</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>yearly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://blackshibaopal.com/p/beb5169b-0b7b-4e06-8eac-cb8a4c4cac5a.html</loc>
+    <lastmod>2026-12-28</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://blackshibaopal.com/p/1677e852-0376-49d5-af7a-8da3842111e9.html</loc>
+    <lastmod>2026-12-28</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>

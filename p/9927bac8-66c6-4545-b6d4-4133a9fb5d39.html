@@ -77,6 +77,14 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem}
 .vgrid video,.vgrid iframe{width:100%;aspect-ratio:9/16;max-height:520px;background:#000;border:1px solid var(--border);display:block}
 .vgrid iframe.yt{aspect-ratio:16/9}
+.vgrid video.natural{aspect-ratio:auto;height:auto;max-height:520px;object-fit:contain}
+.vgrid figure.shot,.pgrid figure.shot{margin:0;position:relative}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.75rem}
+.pgrid img{width:100%;aspect-ratio:1;object-fit:cover;display:block;border:1px solid var(--border);background:var(--bg3)}
+figure.shot figcaption{position:absolute;top:6px;left:6px;z-index:1;font-size:12px;letter-spacing:1px;padding:2px 8px;color:#fff;border-radius:2px;background:rgba(0,0,0,.6)}
+figure.shot figcaption.shot-dry{background:rgba(120,90,40,.9)}
+figure.shot figcaption.shot-wet{background:rgba(30,80,130,.9)}
+.raw-note{font-size:.9rem;line-height:1.8;background:var(--bg3);border:1px solid var(--border);border-left:3px solid #8a7a50;padding:.75rem 1rem;margin:0 0 1rem;border-radius:3px}
 .cta-sub{font-size:12px;margin-top:.75rem;display:inline-block}
 /* 同類在售 */
 .similar{margin-top:2.5rem}
@@ -109,6 +117,7 @@ footer.site .course-cta a{color:var(--accent)}
 <nav class="cats">
   <a href="https://blackshibaopal.com/products.html">全部商品</a>
   <a href="https://blackshibaopal.com/c/loose.html">裸石</a>
+  <a href="https://blackshibaopal.com/c/raw.html">原礦</a>
   <a href="https://blackshibaopal.com/c/finished.html">成品</a>
 </nav>
 <main class="wrap">
@@ -140,6 +149,7 @@ footer.site .course-cta a{color:var(--accent)}
       <a class="cta-sub" href="https://blackshibaopal.com/?p=9927bac8-66c6-4545-b6d4-4133a9fb5d39">在主站查看全部照片 →</a>
     </div>
   </article>
+
   <section class="videos">
     <h2>遊彩影片（4）</h2>
     <div class="vgrid">
@@ -200,6 +210,6 @@ footer.site .course-cta a{color:var(--accent)}
   <p class="course-cta">想上蛋白石打磨課？<a href="https://line.me/R/oaMessage/@684yeqho/?%E6%82%A8%E5%A5%BD%EF%BC%8C%E6%88%91%E6%83%B3%E5%95%8F%E8%9B%8B%E7%99%BD%E7%9F%B3%E6%89%93%E7%A3%A8%E8%AA%B2%E7%9A%84%E6%97%A5%E6%9C%9F%E5%92%8C%E5%90%8D%E9%A1%8D" target="_blank" rel="noopener" data-ch="line" data-inquiry="course">用 LINE 問日期和名額</a></p>
   <p>黑柴珠寶 BlackShibaOpal｜台灣天然蛋白石專門店</p>
 </footer>
-<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;var p={inquiry_type:a.dataset.inquiry||'product',source_page:document.body.dataset.page||'static'};if(a.dataset.itemId){p.item_id=a.dataset.itemId;p.item_name=a.dataset.itemName;p.price=Number(a.dataset.price)||0;p.currency='TWD';}gtag('event','contact_'+a.dataset.ch,p);});</script>
+<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ch]');if(!a||!window.gtag)return;var p={inquiry_type:a.dataset.inquiry||'product',source_page:document.body.dataset.page||'static'};if(a.dataset.itemId){p.item_id=a.dataset.itemId;p.item_name=a.dataset.itemName;p.price=Number(a.dataset.price)||0;p.currency='TWD';if(a.dataset.pricePerG){p.price_per_g=Number(a.dataset.pricePerG);p.price_unit='g';}}gtag('event','contact_'+a.dataset.ch,p);});</script>
 </body>
 </html>
