@@ -251,21 +251,16 @@ const contactHtml = (p, url) => {
 const normVideoUrl = u => String(u || '').replace(/^https?:\/\/holypoet\.github\.io\/BlackShibaOpal\//i, `${SITE}/`);
 const videoHtml = (p, poster) => {
   const raw = isRaw(p);
-  const imgsAll = sortByShot(Array.isArray(p.images) ? p.images : []);
   const vids = sortByShot(Array.isArray(p.videos) ? p.videos : [])
     .map(v => ({ u: normVideoUrl(v && typeof v === 'object' ? v.url : v), shot: shotOf(v) })).filter(x => x.u);
   if (!vids.length) return '';
-  // 影片封面：有標拍攝方式就用同一組的第一張照片；同組沒照片就不放封面
-  const posterOf = shot => {
-    if (!shot) return poster;
-    const same = imgsAll.find(i => shotOf(i) === shot && i.src && /^https?:\/\//.test(i.src));
-    return same ? localImg(same.src) : '';
-  };
+  // 影片封面：有標乾拍／濕拍的影片不放照片封面，改預先載入第一格（橫式影片配方形照片封面比例不合）
+  const posterOf = shot => shot ? '' : poster;
   const items = vids.map(({ u, shot }) => {
     if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u)) {
       const ps = posterOf(shot);
       // 原礦影片是 1280×720 橫式，用 16:9 框；其餘維持直式 9:16
-      const tag = `<video src="${esc(u)}"${ps ? ` poster="${esc(ps)}"` : ''}${raw ? ' class="wide"' : ''} controls playsinline preload="none"></video>`;
+      const tag = `<video src="${esc(u)}"${ps ? ` poster="${esc(ps)}"` : ''}${raw ? ' class="wide"' : ''} controls playsinline preload="${ps ? 'none' : 'metadata'}"></video>`;
       return shot
         ? `    <figure class="shot"><figcaption class="shot-${shot}">${SHOT_LABEL[shot]}影片</figcaption>${tag}</figure>`
         : `    ${tag}`;

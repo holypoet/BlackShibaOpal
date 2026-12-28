@@ -1095,12 +1095,8 @@ function openModal(id){
     ...imgsSorted.map(img=>({type:'image',src:imgUrl(img.src||img),shot:shotOf(img)})),
     ...vidsSorted.map(v=>({type:'video',url:v.url||v,shot:shotOf(v)}))
   ];
-  // 影片封面：有標拍攝方式就用同一組的第一張照片，避免濕拍影片配乾拍封面
-  const posterFor=shot=>{
-    const same=shot?imgsSorted.find(i=>shotOf(i)===shot):null;
-    if(shot && !same) return '';
-    return imgUrl((same&&same.src)||(imgsSorted[0]&&imgsSorted[0].src)||p.image||'');
-  };
+  // 影片封面：有標乾拍／濕拍的影片不放照片封面，直接顯示影片第一格（原礦影片是橫式，照片封面比例不合，也避免濕拍影片配乾拍封面）
+  const posterFor=shot=>shot?'':imgUrl((imgsSorted[0]&&imgsSorted[0].src)||p.image||'');
   const totalSlides=allSlides.length;
   const slidesHtml=allSlides.map((s,i)=>{
     if(s.type==='image'){
