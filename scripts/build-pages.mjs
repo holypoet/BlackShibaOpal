@@ -166,6 +166,8 @@ const priceText = p => {
   if (isPerGram(p)) return `${ntd(p.price)}/g` + (minQty(p) ? `・${minQty(p)}g 起購` : '');
   return ntd(p.price);
 };
+// 秤重商品結構化資料的價格：最低購買金額（沒填最少克數就用每克價）
+const gramOfferPrice = p => (Number(p.price) || 0) * (minQty(p) || 1);
 // LINE 用的短價格：「NT$10/g，100g 起購」
 const rawPriceShort = p => `${ntd(p.price)}/g` + (minQty(p) ? `，${minQty(p)}g 起購` : '');
 const offerOf = (p, url) => isPriceOnRequest(p) ? undefined : {
@@ -173,13 +175,18 @@ const offerOf = (p, url) => isPriceOnRequest(p) ? undefined : {
   url,
   priceCurrency: 'TWD',
   price: String(Number(p.price) || 0),
-  // 秤重商品：價格是每克價，標明單位（GRM＝公克）與最少購買克數，避免被讀成整件價
+  // 秤重商品（哥哥選 b）：價格寫最低購買金額（每克價 × 最少克數），計量＝最少克數、基準單位 1 公克，
+  // Google 依單位價格換算顯示「NT$10／1 g」，搜尋結果的價格是真實的最低購買金額，不會被讀成整包 NT$10
   ...(isPerGram(p) ? {
+    price: String(gramOfferPrice(p)),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
-      price: String(Number(p.price) || 0),
+      price: String(gramOfferPrice(p)),
       priceCurrency: 'TWD',
-      referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitCode: 'GRM' }
+      referenceQuantity: {
+        '@type': 'QuantitativeValue', value: minQty(p) || 1, unitCode: 'GRM',
+        valueReference: { '@type': 'QuantitativeValue', value: 1, unitCode: 'GRM' }
+      }
     },
     ...(minQty(p) ? { eligibleQuantity: { '@type': 'QuantitativeValue', minValue: minQty(p), unitCode: 'GRM' } } : {})
   } : {}),
@@ -260,7 +267,8 @@ const videoHtml = (p, poster) => {
     if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u)) {
       const ps = posterOf(shot);
       // 原礦影片是 1280×720 橫式，用 16:9 框；其餘維持直式 9:16
-      const tag = `<video src="${esc(u)}"${ps ? ` poster="${esc(ps)}"` : ''}${raw ? ' class="wide"' : ''} controls playsinline preload="${ps ? 'none' : 'metadata'}"></video>`;
+      // 原礦影片有橫式（1280×720）也有直式（720×1280）：不放照片封面、預先載入第一格，框依影片本身比例
+      const tag = `<video src="${esc(u)}"${ps ? ` poster="${esc(ps)}"` : ''}${raw ? ' class="natural"' : ''} controls playsinline preload="${ps ? 'none' : 'metadata'}"></video>`;
       return shot
         ? `    <figure class="shot"><figcaption class="shot-${shot}">${SHOT_LABEL[shot]}影片</figcaption>${tag}</figure>`
         : `    ${tag}`;
@@ -396,7 +404,7 @@ table.spec th{color:var(--muted);font-weight:400;width:38%;letter-spacing:1px}
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem}
 .vgrid video,.vgrid iframe{width:100%;aspect-ratio:9/16;max-height:520px;background:#000;border:1px solid var(--border);display:block}
 .vgrid iframe.yt{aspect-ratio:16/9}
-.vgrid video.wide{aspect-ratio:16/9;max-height:none}
+.vgrid video.natural{aspect-ratio:auto;height:auto;max-height:520px;object-fit:contain}
 .vgrid figure.shot,.pgrid figure.shot{margin:0;position:relative}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.75rem}
 .pgrid img{width:100%;aspect-ratio:1;object-fit:cover;display:block;border:1px solid var(--border);background:var(--bg3)}
